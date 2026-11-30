@@ -1,6 +1,16 @@
 import { NextResponse } from 'next/server';
 
-const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash'];
+export const dynamic = 'force-dynamic';
+
+const GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+];
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
 
 export async function POST(req: Request) {
   let title = 'lagu pilihan';
@@ -9,9 +19,9 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    title = (body.title || title).toString().trim();
-    addedBy = (body.addedBy || addedBy).toString().trim();
-    dedication = (body.dedication || '').toString().trim();
+    title = (body?.title || title).toString().trim();
+    addedBy = (body?.addedBy || addedBy).toString().trim();
+    dedication = (body?.dedication || '').toString().trim();
 
     const isSadVibe =
       /galau|sedih|hujan|sakit|kecewa|mantan|sendiri|pergi|luka|nangis|merana|kenangan|tanpa kamu|bukan dia/i.test(
@@ -26,11 +36,14 @@ export async function POST(req: Request) {
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
-      return NextResponse.json({
-        script: fallbackScript,
-        source: 'fallback',
-        reason: 'missing_api_key',
-      });
+      return NextResponse.json(
+        {
+          script: fallbackScript,
+          source: 'fallback',
+          reason: 'missing_api_key',
+        },
+        { headers: NO_STORE_HEADERS }
+      );
     }
 
     const dedicationPrompt = dedication
@@ -49,49 +62,70 @@ Aturan gaya bicara:
     let lastReason = 'unknown_error';
 
     for (const model of GEMINI_MODELS) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+            apiKey
+          )}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(8000),
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+            }),
+          }
+        );
+
+        const rawBody = await res.text();
+        let data: any = null;
+        try {
+          data = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+          lastReason = `invalid_json_${res.status}`;
+          continue;
         }
-      );
 
-      const data = await res.json();
+        if (!res.ok || data?.error) {
+          lastReason = data?.error?.message || `http_${res.status}`;
+          console.error(`Gemini model ${model} error:`, lastReason);
+          continue;
+        }
 
-      if (!res.ok || data?.error) {
-        lastReason = data?.error?.message || `http_${res.status}`;
-        console.error(`Gemini model ${model} error:`, lastReason);
+        const rawText =
+          data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+
+        if (!rawText) {
+          lastReason = 'empty_gemini_text';
+          continue;
+        }
+
+        const cleanScript = rawText.replace(/^["“']+|["”']+$/g, '').trim();
+
+        return NextResponse.json(
+          {
+            script: cleanScript || fallbackScript,
+            source: 'gemini',
+            model,
+          },
+          { headers: NO_STORE_HEADERS }
+        );
+      } catch (modelErr: any) {
+        lastReason = modelErr?.message || 'model_fetch_error';
+        console.error(`Gemini model ${model} exception:`, lastReason);
         continue;
       }
-
-      const rawText =
-        data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-
-      if (!rawText) {
-        lastReason = 'empty_gemini_text';
-        continue;
-      }
-
-      const cleanScript = rawText.replace(/^["“']+|["”']+$/g, '').trim();
-
-      return NextResponse.json({
-        script: cleanScript || fallbackScript,
-        source: 'gemini',
-        model,
-      });
     }
 
-    return NextResponse.json({
-      script: fallbackScript,
-      source: 'fallback',
-      reason: lastReason,
-    });
+    return NextResponse.json(
+      {
+        script: fallbackScript,
+        source: 'fallback',
+        reason: lastReason,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error) {
     console.error('AI DJ API error:', error);
     const fallbackScript = dedication
@@ -99,7 +133,7 @@ Aturan gaya bicara:
       : `Selanjutnya ${title} dari ${addedBy}. Silakan dinikmati sebelum di-vote turun!`;
     return NextResponse.json(
       { script: fallbackScript, source: 'fallback', reason: 'request_exception' },
-      { status: 200 }
+      { status: 200, headers: NO_STORE_HEADERS }
     );
   }
 }
