@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODELS = [
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-120b',
+];
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -95,66 +99,81 @@ async function callGemini(prompt: string, apiKey: string) {
 }
 
 async function callGroq(prompt: string, apiKey: string) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  let lastReason = 'groq_unknown_error';
 
-  let res: Response;
-  try {
-    res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      cache: 'no-store',
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        temperature: 0.9,
-        max_tokens: 120,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Kamu penyiar radio tongkrongan Indonesia yang jahil, nyinyir santai, sarkas tipis, dan kocak. Jawab langsung kalimat siarannya saja tanpa tanda kutip, tanpa label, tanpa format markdown, dan tanpa emoji.',
-          },
-          {
-            role: 'user',
-            content: prompt,
-          },
-        ],
-      }),
-    });
-  } finally {
-    clearTimeout(timeoutId);
+  for (const model of GROQ_MODELS) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+    let res: Response;
+    try {
+      res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          temperature: 0.9,
+          max_tokens: 140,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Kamu penyiar radio tongkrongan Indonesia yang jahil, nyinyir santai, sarkas tipis, dan kocak. Jawab langsung kalimat siarannya saja tanpa tanda kutip, tanpa label, tanpa format markdown, dan tanpa emoji.',
+            },
+            {
+              role: 'user',
+              content: prompt,
+            },
+          ],
+        }),
+      });
+    } catch (err: any) {
+      lastReason = `${model}: ${
+        err?.name === 'AbortError' ? 'timeout' : err?.message || 'fetch_error'
+      }`;
+      console.error(`Groq (${model}) exception:`, lastReason);
+      continue;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    const rawBody = await res.text();
+    let data: any = null;
+    try {
+      data = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+      lastReason = `${model}: invalid_json_${res.status}`;
+      continue;
+    }
+
+    if (!res.ok || data?.error) {
+      const message = data?.error?.message || `http_${res.status}`;
+      lastReason = `${model}: ${message}`;
+      console.error(`Groq (${model}) error:`, message);
+      continue;
+    }
+
+    const rawText = data?.choices?.[0]?.message?.content?.trim() || '';
+    const cleaned = cleanSpeechText(rawText);
+
+    if (!cleaned) {
+      lastReason = `${model}: empty_text`;
+      continue;
+    }
+
+    return {
+      ok: true as const,
+      script: cleaned,
+      model,
+    };
   }
 
-  const rawBody = await res.text();
-  let data: any = null;
-  try {
-    data = rawBody ? JSON.parse(rawBody) : null;
-  } catch {
-    return { ok: false as const, reason: `groq_invalid_json_${res.status}` };
-  }
-
-  if (!res.ok || data?.error) {
-    const message = data?.error?.message || `groq_http_${res.status}`;
-    console.error(`Groq (${GROQ_MODEL}) error:`, message);
-    return { ok: false as const, reason: message };
-  }
-
-  const rawText = data?.choices?.[0]?.message?.content?.trim() || '';
-  const cleaned = cleanSpeechText(rawText);
-
-  if (!cleaned) {
-    return { ok: false as const, reason: 'groq_empty_text' };
-  }
-
-  return {
-    ok: true as const,
-    script: cleaned,
-    model: GROQ_MODEL,
-  };
+  return { ok: false as const, reason: lastReason };
 }
 
 export async function POST(req: Request) {
@@ -224,7 +243,9 @@ Aturan gaya bicara:
         reasons.push(`gemini: ${geminiRes.reason}`);
       } catch (err: any) {
         reasons.push(
-          `gemini: ${err?.name === 'AbortError' ? 'timeout' : err?.message || 'error'}`
+          `gemini: ${
+            err?.name === 'AbortError' ? 'timeout' : err?.message || 'error'
+          }`
         );
       }
     }
@@ -245,7 +266,9 @@ Aturan gaya bicara:
         reasons.push(`groq: ${groqRes.reason}`);
       } catch (err: any) {
         reasons.push(
-          `groq: ${err?.name === 'AbortError' ? 'timeout' : err?.message || 'error'}`
+          `groq: ${
+            err?.name === 'AbortError' ? 'timeout' : err?.message || 'error'
+          }`
         );
       }
     }
