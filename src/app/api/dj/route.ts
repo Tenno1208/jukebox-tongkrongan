@@ -11,9 +11,16 @@ export async function POST(req: Request) {
     addedBy = body.addedBy || addedBy;
     dedication = body.dedication || '';
 
+    const isSadVibe =
+      /galau|sedih|hujan|sakit|kecewa|mantan|sendiri|pergi|luka|nangis|merana|kenangan|tanpa kamu|bukan dia/i.test(
+        title
+      );
+
     const fallbackScript = dedication
-      ? `Lagu ${title} dari ${addedBy}, titip salam katanya: ${dedication}!`
-      : `Selanjutnya ada ${title}, request spesial dari ${addedBy}!`;
+      ? `Waduh, ${addedBy} nyetel ${title} terus nitip salam katanya: ${dedication}. Tahan dulu ya, jangan nangis di meja!`
+      : isSadVibe
+      ? `Eh, ${addedBy} mulai galau nih nyetel ${title}. Tongkrongan bukan tempat curhat mantan ya bro!`
+      : `Lagu ${title} dari ${addedBy}. Semoga aja kali ini gak bikin satu meja ngantuk.`;
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -21,13 +28,17 @@ export async function POST(req: Request) {
     }
 
     const dedicationPrompt = dedication
-      ? `Ada titipan salam/pesan dari ${addedBy}: "${dedication}". Bacakan dan komentari pesan ini dengan gaya penyiar radio tongkrongan yang asik.`
+      ? `Pengirim juga nitip salam/pesan: "${dedication}". Sindir atau ledek halus isi pesan dan pengirimnya dengan kocak tapi tetap asik.`
       : '';
 
-    const prompt = `Kamu adalah penyiar radio tongkrongan Indonesia yang gaul, santai, lucu, dan sedikit sarkas. 
-Buatkan 1-2 kalimat singkat (maksimal 25 kata) dalam bahasa Indonesia gaul untuk memperkenalkan lagu "${title}" yang direquest oleh "${addedBy}". 
+    const prompt = `Kamu adalah penyiar radio tongkrongan Indonesia yang jahil, nyinyir santai, sarkas tipis, dan lucu seperti teman nongkrong yang suka ngeledek.
+Tugasmu memperkenalkan lagu "${title}" yang direquest oleh "${addedBy}".
 ${dedicationPrompt}
-Langsung tulis kalimat siarannya saja tanpa tanda kutip atau emoji.`;
+Aturan gaya bicara:
+- Kalau judul lagunya bernuansa galau, sedih, patah hati, atau mantan, ledek pengirimnya dengan kocak karena bawa suasana sendu ke tongkrongan.
+- Kalau lagunya dangdut, koplo, upbeat, atau lagu lama/aneh, beri celetukan nyinyir lucu yang pas.
+- Tulis 1 sampai 2 kalimat pendek saja (maksimal 26 kata) dalam bahasa Indonesia santai/gaul.
+- Langsung tulis kalimat siarannya saja tanpa tanda kutip, tanpa label, dan tanpa emoji.`;
 
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
@@ -48,8 +59,8 @@ Langsung tulis kalimat siarannya saja tanpa tanda kutip atau emoji.`;
   } catch (error) {
     console.error('AI DJ API error:', error);
     const fallbackScript = dedication
-      ? `Lagu ${title} dari ${addedBy}, titip salam katanya: ${dedication}!`
-      : `Selanjutnya ada ${title}, request spesial dari ${addedBy}!`;
+      ? `Lagu ${title} dari ${addedBy}, titip salamnya: ${dedication}. Kuat-kuat ya mentalnya!`
+      : `Selanjutnya ${title} dari ${addedBy}. Silakan dinikmati sebelum di-vote turun!`;
     return NextResponse.json({ script: fallbackScript }, { status: 200 });
   }
 }
