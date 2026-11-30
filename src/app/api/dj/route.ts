@@ -53,20 +53,28 @@ Aturan gaya bicara:
 - Tulis 1 sampai 2 kalimat pendek saja (maksimal 26 kata) dalam bahasa Indonesia santai/gaul.
 - Langsung tulis kalimat siarannya saja tanpa tanda kutip, tanpa label, dan tanpa emoji.`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-        }),
-      }
-    );
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+          }),
+        }
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     const rawBody = await res.text();
     let data: any = null;
@@ -120,13 +128,17 @@ Aturan gaya bicara:
       },
       { headers: NO_STORE_HEADERS }
     );
-  } catch (error) {
+  } catch (error: any) {
     console.error('AI DJ API error:', error);
+    const detail =
+      error?.name === 'AbortError'
+        ? 'timeout_15s'
+        : error?.message || 'request_exception';
     const fallbackScript = dedication
       ? `Lagu ${title} dari ${addedBy}, titip salamnya: ${dedication}. Kuat-kuat ya mentalnya!`
       : `Selanjutnya ${title} dari ${addedBy}. Silakan dinikmati sebelum di-vote turun!`;
     return NextResponse.json(
-      { script: fallbackScript, source: 'fallback', reason: 'request_exception' },
+      { script: fallbackScript, source: 'fallback', reason: detail },
       { status: 200, headers: NO_STORE_HEADERS }
     );
   }
