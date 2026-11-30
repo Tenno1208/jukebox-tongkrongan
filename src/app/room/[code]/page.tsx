@@ -22,6 +22,8 @@ import {
   Plus,
   ChevronUp,
   ChevronDown,
+  ArrowUp,
+  ArrowDown,
   SkipForward,
   QrCode,
   Music,
@@ -45,6 +47,7 @@ import {
   RotateCcw,
   RotateCw,
   Volume2,
+  VolumeX,
   Play,
   Pause,
   Maximize2,
@@ -130,6 +133,7 @@ function RoomContent() {
   const [isHost, setIsHost] = useState<boolean>(false);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [manualOrderIds, setManualOrderIds] = useState<string[]>([]);
   const [playedHistory, setPlayedHistory] = useState<QueueItem[]>([]);
   const [currentTrack, setCurrentTrack] = useState<QueueItem | null>(null);
 
@@ -142,6 +146,9 @@ function RoomContent() {
   const [crossfadeRatio, setCrossfadeRatio] = useState<number | null>(null);
   const [djSubtitle, setDjSubtitle] = useState<string>('');
   const [isPaused, setIsPaused] = useState<boolean>(false);
+
+  const [volume, setVolume] = useState<number>(100);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
 
   const [auroraColors, setAuroraColors] = useState<[string, string, string]>([
     '#10b981',
@@ -208,18 +215,36 @@ function RoomContent() {
   const currentTrackRef = useRef<QueueItem | null>(null);
   const queueRef = useRef<QueueItem[]>([]);
   const playedHistoryRef = useRef<QueueItem[]>([]);
+  const volumeRef = useRef<number>(100);
+  const isMutedRef = useRef<boolean>(false);
+
+  const displayedQueue = [...queue].sort((a, b) => {
+    const idxA = manualOrderIds.indexOf(a.id);
+    const idxB = manualOrderIds.indexOf(b.id);
+    if (idxA === -1 && idxB === -1) return 0;
+    if (idxA === -1) return 1;
+    if (idxB === -1) return -1;
+    return idxA - idxB;
+  });
 
   useEffect(() => {
     currentTrackRef.current = currentTrack;
   }, [currentTrack]);
 
   useEffect(() => {
-    queueRef.current = queue;
-  }, [queue]);
+    queueRef.current = displayedQueue;
+  }, [displayedQueue]);
 
   useEffect(() => {
     playedHistoryRef.current = playedHistory;
   }, [playedHistory]);
+
+  useEffect(() => {
+    volumeRef.current = volume;
+    isMutedRef.current = isMuted;
+  }, [volume, isMuted]);
+
+  const getEffectiveVolume = () => (isMutedRef.current ? 0 : volumeRef.current);
 
   const guestMicRef = useRef<Awaited<ReturnType<typeof startGuestWirelessMic>> | null>(null);
   const hostReceiversRef = useRef<
@@ -249,6 +274,40 @@ function RoomContent() {
     const next = SKIN_META[vibeSkin].next;
     setVibeSkin(next);
     localStorage.setItem('jukebox_vibe_skin', next);
+  };
+
+  const handleVolumeChange = (nextVal: number) => {
+    setVolume(nextVal);
+    if (nextVal > 0 && isMuted) {
+      setIsMuted(false);
+    }
+    if (isHost && playerRef.current?.setVolume) {
+      playerRef.current.unMute?.();
+      playerRef.current.setVolume(nextVal);
+    }
+  };
+
+  const handleToggleMute = () => {
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    if (isHost && playerRef.current) {
+      if (nextMuted) {
+        playerRef.current.mute?.();
+      } else {
+        playerRef.current.unMute?.();
+        playerRef.current.setVolume?.(volume);
+      }
+    }
+  };
+
+  const handleMoveQueueItem = (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= displayedQueue.length) return;
+
+    const nextList = [...displayedQueue];
+    const [moved] = nextList.splice(index, 1);
+    nextList.splice(targetIndex, 0, moved);
+    setManualOrderIds(nextList.map((item) => item.id));
   };
 
   const cleanupMicAudioElement = (sender: string) => {
@@ -322,21 +381,23 @@ function RoomContent() {
           const idVoice = voices.find((v) => v.lang.toLowerCase().includes('id'));
           if (idVoice) utterance.voice = idVoice;
           utterance.lang = 'id-ID';
-          utterance.rate = 1.06;
+          utterance.rate = 1.08;
+          utterance.pitch = 1.05;
 
-          playerRef.current?.setVolume?.(25);
+          const duckedVolume = Math.min(25, getEffectiveVolume());
+          playerRef.current?.setVolume?.(duckedVolume);
 
           const safetyRestore = setTimeout(() => {
-            playerRef.current?.setVolume?.(100);
+            playerRef.current?.setVolume?.(getEffectiveVolume());
           }, 9000);
 
           utterance.onend = () => {
             clearTimeout(safetyRestore);
-            playerRef.current?.setVolume?.(100);
+            playerRef.current?.setVolume?.(getEffectiveVolume());
           };
           utterance.onerror = () => {
             clearTimeout(safetyRestore);
-            playerRef.current?.setVolume?.(100);
+            playerRef.current?.setVolume?.(getEffectiveVolume());
           };
 
           window.speechSynthesis.speak(utterance);
@@ -492,6 +553,9 @@ function RoomContent() {
 
       setCurrentTrack(playing);
       setQueue(upcoming);
+      setManualOrderIds((prev) =>
+        prev.filter((id) => upcoming.some((item) => item.id === id))
+      );
       setPlayedHistory(historyItems);
 
       if (
@@ -594,7 +658,7 @@ function RoomContent() {
             hostReceiversRef.current[payload.sender]?.close();
             setActiveSpeaker(payload.sender);
             if (hostFlag) {
-              playerRef.current?.setVolume?.(35);
+              playerRef.current?.setVolume?.(Math.min(35, getEffectiveVolume()));
             }
 
             const receiver = await createHostMicReceiver(
@@ -626,7 +690,7 @@ function RoomContent() {
             if (Object.keys(hostReceiversRef.current).length === 0) {
               setActiveSpeaker(null);
               if (hostFlag) {
-                playerRef.current?.setVolume?.(100);
+                playerRef.current?.setVolume?.(getEffectiveVolume());
               }
             }
           }
@@ -901,7 +965,6 @@ function RoomContent() {
     return effectiveTime >= line.time ? idx : acc;
   }, -1);
 
-  // Auto-scroll lirik hanya pada wadah liriknya (tidak menggulung satu halaman penuh)
   useEffect(() => {
     if (showLyrics && lyricContainerRef.current && activeLyricIndex >= 0) {
       const container = lyricContainerRef.current;
@@ -955,6 +1018,7 @@ function RoomContent() {
 
       const steps = 10;
       const stepDelay = 140;
+      const startVol = getEffectiveVolume();
 
       for (let i = 1; i <= steps; i++) {
         const ratio = Math.round((i / steps) * 50);
@@ -965,13 +1029,14 @@ function RoomContent() {
           payload: { ratio },
         });
 
-        const vol = Math.max(0, Math.round(100 - (i / steps) * 100));
+        const vol = Math.max(0, Math.round(startVol - (i / steps) * startVol));
         playerRef.current?.setVolume?.(vol);
         await new Promise((r) => setTimeout(r, stepDelay));
       }
 
       await handleNextTrack();
 
+      const targetVol = getEffectiveVolume();
       for (let i = 1; i <= steps; i++) {
         const ratio = Math.round(50 + (i / steps) * 50);
         setCrossfadeRatio(ratio);
@@ -981,12 +1046,12 @@ function RoomContent() {
           payload: { ratio },
         });
 
-        const vol = Math.min(100, Math.round((i / steps) * 100));
+        const vol = Math.min(targetVol, Math.round((i / steps) * targetVol));
         playerRef.current?.setVolume?.(vol);
         await new Promise((r) => setTimeout(r, 120));
       }
     } finally {
-      playerRef.current?.setVolume?.(100);
+      playerRef.current?.setVolume?.(getEffectiveVolume());
       setCrossfadeRatio(null);
       channelRef.current?.send({
         type: 'broadcast',
@@ -1133,6 +1198,7 @@ function RoomContent() {
     setIsPaused(false);
     setCurrentTrack({ ...track, is_playing: true });
     setQueue((prev) => prev.filter((q) => q.id !== track.id));
+    setManualOrderIds((prev) => prev.filter((id) => id !== track.id));
 
     await supabase
       .from('queue_items')
@@ -1206,27 +1272,62 @@ function RoomContent() {
   const handleDeleteTrack = async (item: QueueItem) => {
     await supabase.from('queue_items').delete().eq('id', item.id);
     setQueue((prev) => prev.filter((q) => q.id !== item.id));
+    setManualOrderIds((prev) => prev.filter((id) => id !== item.id));
   };
+
+  const runSearch = async (rawQuery: string) => {
+    const q = rawQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      return;
+    }
+
+    const ytMatch = q.match(
+      /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/
+    );
+    if (ytMatch) return;
+
+    setSearching(true);
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      setSearchResults(Array.isArray(data) ? data : []);
+    } catch {
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      runSearch(searchQuery);
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
-    setSearching(true);
 
     const ytMatch = searchQuery.match(
       /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/
     );
     if (ytMatch) {
+      setSearching(true);
       await addSongToQueue(ytMatch[1], `Lagu dari Link (${ytMatch[1]})`);
       setSearchQuery('');
       setSearching(false);
       return;
     }
 
-    const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}`);
-    const data = await res.json();
-    setSearchResults(data);
-    setSearching(false);
+    await runSearch(searchQuery);
   };
 
   const addSongToQueue = async (youtube_id: string, title: string) => {
@@ -1363,6 +1464,10 @@ function RoomContent() {
     event.target.setPlaybackQuality('large');
     if (isTransitioningRef.current) {
       event.target.setVolume(0);
+    } else if (isMutedRef.current) {
+      event.target.mute();
+    } else {
+      event.target.setVolume(volumeRef.current);
     }
   };
 
@@ -2031,6 +2136,35 @@ function RoomContent() {
                     <RotateCw className="w-3.5 h-3.5" />
                   </button>
                 </div>
+
+                {isHost && (
+                  <div className="flex items-center gap-2.5 pt-2 border-t border-white/10">
+                    <button
+                      onClick={handleToggleMute}
+                      title={isMuted ? 'Bunyikan Musik' : 'Bisukan Musik'}
+                      className="p-1.5 rounded-lg bg-black/40 hover:bg-black/60 border border-white/10 transition shrink-0"
+                    >
+                      {isMuted || volume === 0 ? (
+                        <VolumeX className="w-4 h-4 text-rose-400" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" style={{ color: accentColor }} />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={isMuted ? 0 : volume}
+                      onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                      style={{ accentColor }}
+                      className="flex-1 h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer"
+                    />
+                    <span className="text-[11px] font-mono opacity-75 w-9 text-right">
+                      {isMuted ? '0%' : `${volume}%`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {showLyrics && (
@@ -2170,8 +2304,21 @@ function RoomContent() {
                   placeholder="Cari judul lagu atau paste link YouTube..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className={`w-full pl-10 pr-4 py-3 rounded-xl focus:outline-none text-sm text-white ${cardSkinClass}`}
+                  className={`w-full pl-10 pr-9 py-3 rounded-xl focus:outline-none text-sm text-white ${cardSkinClass}`}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchResults([]);
+                    }}
+                    title="Hapus pencarian"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white transition"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
               <button
                 type="submit"
@@ -2232,19 +2379,21 @@ function RoomContent() {
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold opacity-90">
-              Antrean Berikutnya ({queue.length})
+              Antrean Berikutnya ({displayedQueue.length})
             </h3>
-            <span className="text-xs opacity-60">Vote tertinggi diputar duluan</span>
+            <span className="text-xs opacity-60">
+              {isHost ? 'Vote tinggi / atur urutan manual' : 'Vote tertinggi diputar duluan'}
+            </span>
           </div>
 
-          {queue.length === 0 ? (
+          {displayedQueue.length === 0 ? (
             <div className="p-6 rounded-2xl border border-dashed border-white/15 text-center text-xs opacity-60">
               Antrean masih kosong. Yuk tambahin lagu andalanmu!
             </div>
           ) : (
             <div className="space-y-2">
               <AnimatePresence>
-                {queue.map((item, idx) => {
+                {displayedQueue.map((item, idx) => {
                   const canDelete = isHost || item.added_by === userName;
                   const itemDedication = getTrackDedication(item);
 
@@ -2280,7 +2429,28 @@ function RoomContent() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isHost && displayedQueue.length > 1 && (
+                          <div className="flex flex-col bg-black/50 border border-white/10 rounded-lg overflow-hidden">
+                            <button
+                              onClick={() => handleMoveQueueItem(idx, 'up')}
+                              disabled={idx === 0}
+                              title="Geser naik"
+                              className="p-1 hover:bg-white/10 disabled:opacity-25 transition"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => handleMoveQueueItem(idx, 'down')}
+                              disabled={idx === displayedQueue.length - 1}
+                              title="Geser turun"
+                              className="p-1 hover:bg-white/10 border-t border-white/10 disabled:opacity-25 transition"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+
                         <div className="flex items-center gap-1 bg-black/50 border border-white/10 rounded-xl px-2 py-1">
                           <button
                             onClick={() => handleVote(item, 'up')}
