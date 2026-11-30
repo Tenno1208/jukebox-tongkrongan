@@ -11,8 +11,10 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const cleanSpeechText = (text: string) =>
   text
+    .replace(/\*\*/g, '')
     .replace(/^["“']+|["”']+$/g, '')
     .replace(/^(AI DJ|Penyiar|DJ)\s*:\s*/i, '')
+    .replace(/\s+/g, ' ')
     .trim();
 
 async function callGemini(prompt: string, apiKey: string) {
@@ -114,7 +116,7 @@ async function callGroq(prompt: string, apiKey: string) {
           {
             role: 'system',
             content:
-              'Kamu penyiar radio tongkrongan Indonesia yang jahil, nyinyir santai, sarkas tipis, dan kocak. Jawab langsung kalimat siarannya saja tanpa tanda kutip, tanpa label, dan tanpa emoji.',
+              'Kamu penyiar radio tongkrongan Indonesia yang jahil, nyinyir santai, sarkas tipis, dan kocak. Jawab langsung kalimat siarannya saja tanpa tanda kutip, tanpa label, tanpa format markdown, dan tanpa emoji.',
           },
           {
             role: 'user',
@@ -202,7 +204,7 @@ Aturan gaya bicara:
 - Kalau judul lagunya bernuansa galau, sedih, patah hati, atau mantan, ledek pengirimnya dengan kocak karena bawa suasana sendu ke tongkrongan.
 - Kalau lagunya dangdut, koplo, upbeat, atau lagu lama/aneh, beri celetukan nyinyir lucu yang pas.
 - Tulis 1 sampai 2 kalimat pendek saja (maksimal 26 kata) dalam bahasa Indonesia santai/gaul.
-- Langsung tulis kalimat siarannya saja tanpa tanda kutip, tanpa label, dan tanpa emoji.`;
+- Langsung tulis kalimat siarannya saja tanpa tanda kutip, tanpa label, tanpa tanda bintang, dan tanpa emoji.`;
 
     const reasons: string[] = [];
 
