@@ -1,10 +1,6 @@
 import { NextResponse } from 'next/server';
 
-const GEMINI_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-];
+const GEMINI_MODEL = 'gemini-3.8-flash';
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -57,70 +53,70 @@ Aturan gaya bicara:
 - Tulis 1 sampai 2 kalimat pendek saja (maksimal 26 kata) dalam bahasa Indonesia santai/gaul.
 - Langsung tulis kalimat siarannya saja tanpa tanda kutip, tanpa label, dan tanpa emoji.`;
 
-    let lastReason = 'unknown_error';
-
-    for (const model of GEMINI_MODELS) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-            apiKey
-          )}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            cache: 'no-store',
-            signal: AbortSignal.timeout(8000),
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-            }),
-          }
-        );
-
-        const rawBody = await res.text();
-        let data: any = null;
-        try {
-          data = rawBody ? JSON.parse(rawBody) : null;
-        } catch {
-          lastReason = `invalid_json_${res.status}`;
-          continue;
-        }
-
-        if (!res.ok || data?.error) {
-          lastReason = data?.error?.message || `http_${res.status}`;
-          console.error(`Gemini model ${model} error:`, lastReason);
-          continue;
-        }
-
-        const rawText =
-          data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-
-        if (!rawText) {
-          lastReason = 'empty_gemini_text';
-          continue;
-        }
-
-        const cleanScript = rawText.replace(/^["“']+|["”']+$/g, '').trim();
-
-        return NextResponse.json(
-          {
-            script: cleanScript || fallbackScript,
-            source: 'gemini',
-            model,
-          },
-          { headers: NO_STORE_HEADERS }
-        );
-      } catch (modelErr: any) {
-        lastReason = modelErr?.message || 'model_fetch_error';
-        console.error(`Gemini model ${model} exception:`, lastReason);
-        continue;
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+        }),
       }
+    );
+
+    const rawBody = await res.text();
+    let data: any = null;
+    try {
+      data = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+      return NextResponse.json(
+        {
+          script: fallbackScript,
+          source: 'fallback',
+          reason: `invalid_json_${res.status}`,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
     }
+
+    if (!res.ok || data?.error) {
+      const reason = data?.error?.message || `http_${res.status}`;
+      console.error(`Gemini model ${GEMINI_MODEL} error:`, reason);
+      return NextResponse.json(
+        {
+          script: fallbackScript,
+          source: 'fallback',
+          reason,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const rawText =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+
+    if (!rawText) {
+      return NextResponse.json(
+        {
+          script: fallbackScript,
+          source: 'fallback',
+          reason: 'empty_gemini_text',
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const cleanScript = rawText.replace(/^["“']+|["”']+$/g, '').trim();
 
     return NextResponse.json(
       {
-        script: fallbackScript,
-        source: 'fallback',
-        reason: lastReason,
+        script: cleanScript || fallbackScript,
+        source: 'gemini',
+        model: GEMINI_MODEL,
       },
       { headers: NO_STORE_HEADERS }
     );
