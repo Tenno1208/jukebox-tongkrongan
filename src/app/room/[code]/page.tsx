@@ -133,10 +133,8 @@ function RoomContent() {
   const [playedHistory, setPlayedHistory] = useState<QueueItem[]>([]);
   const [currentTrack, setCurrentTrack] = useState<QueueItem | null>(null);
 
-  // Vibe Skin Switcher ('aurora' | 'winamp' | 'cafe')
   const [vibeSkin, setVibeSkin] = useState<VibeSkin>('aurora');
 
-  // Host & Playback Controls
   const [showVideo, setShowVideo] = useState<boolean>(false);
   const [aiDjEnabled, setAiDjEnabled] = useState<boolean>(true);
   const [autoPlayEnabled, setAutoPlayEnabled] = useState<boolean>(true);
@@ -145,7 +143,6 @@ function RoomContent() {
   const [djSubtitle, setDjSubtitle] = useState<string>('');
   const [isPaused, setIsPaused] = useState<boolean>(false);
 
-  // Liquid Mesh Aurora Palette
   const [auroraColors, setAuroraColors] = useState<[string, string, string]>([
     '#10b981',
     '#06b6d4',
@@ -159,45 +156,36 @@ function RoomContent() {
       ? '#f59e0b'
       : auroraColors[0];
 
-  // TV Mode & Sticky Mini-Player
   const [tvMode, setTvMode] = useState<boolean>(false);
   const [showMiniPlayer, setShowMiniPlayer] = useState<boolean>(false);
 
-  // Titip Salam / Song Dedication
   const [dedicationInput, setDedicationInput] = useState<string>('');
   const [dedicationMap, setDedicationMap] = useState<Record<string, string>>({});
 
-  // Wireless Karaoke Mic State
   const [isMicOn, setIsMicOn] = useState<boolean>(false);
   const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
 
-  // Bass-Reactive Visualizer & Beat-Sync Flash
   const [spectrumBars, setSpectrumBars] = useState<number[]>(new Array(20).fill(12));
   const [beatFlash, setBeatFlash] = useState<boolean>(false);
   const [fftLinked, setFftLinked] = useState<boolean>(false);
 
-  // Air-DJ Gesture Control
   const [gestureEnabled, setGestureEnabled] = useState<boolean>(false);
   const [detectedGesture, setDetectedGesture] = useState<string>('');
 
-  // Live Progress Bar & Seek
   const [progress, setProgress] = useState<{ current: number; duration: number }>({
     current: 0,
     duration: 0,
   });
 
-  // Live Karaoke Lyrics + Fine-Tune Offset
   const [showLyrics, setShowLyrics] = useState<boolean>(true);
   const [syncedLyrics, setSyncedLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState<string>('');
   const [loadingLyrics, setLoadingLyrics] = useState<boolean>(false);
   const [lyricOffset, setLyricOffset] = useState<number>(0);
 
-  // Soundboard Toast & Party Light Mode
   const [soundToast, setSoundToast] = useState<string>('');
   const [partyMode, setPartyMode] = useState<boolean>(false);
 
-  // State Pencarian & UI
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -211,11 +199,11 @@ function RoomContent() {
   const playerRef = useRef<any>(null);
   const lastAnnouncedIdRef = useRef<string | null>(null);
   const djTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const activeLyricRef = useRef<HTMLParagraphElement | null>(null);
-  const tvLyricRef = useRef<HTMLParagraphElement | null>(null);
+  const lyricContainerRef = useRef<HTMLDivElement | null>(null);
+  const tvLyricContainerRef = useRef<HTMLDivElement | null>(null);
   const mainPlayerRef = useRef<HTMLElement | null>(null);
+  const micAudioElementsRef = useRef<Record<string, HTMLAudioElement>>({});
 
-  // Lock transisi agar lagu di antrean tidak terlewati ganda atau nyangkut
   const isTransitioningRef = useRef<boolean>(false);
   const currentTrackRef = useRef<QueueItem | null>(null);
   const queueRef = useRef<QueueItem[]>([]);
@@ -233,7 +221,6 @@ function RoomContent() {
     playedHistoryRef.current = playedHistory;
   }, [playedHistory]);
 
-  // Refs untuk WebRTC Mic, Audio Analyser, dan Webcam Air-DJ
   const guestMicRef = useRef<Awaited<ReturnType<typeof startGuestWirelessMic>> | null>(null);
   const hostReceiversRef = useRef<
     Record<string, Awaited<ReturnType<typeof createHostMicReceiver>>>
@@ -264,7 +251,38 @@ function RoomContent() {
     localStorage.setItem('jukebox_vibe_skin', next);
   };
 
-  // Fungsi Pemicu Suara & Banner AI Radio DJ (Dipakai Otomatis maupun Manual)
+  const cleanupMicAudioElement = (sender: string) => {
+    const el = micAudioElementsRef.current[sender];
+    if (el) {
+      el.pause();
+      el.srcObject = null;
+      el.remove();
+      delete micAudioElementsRef.current[sender];
+    }
+  };
+
+  const attachRemoteMicStream = (sender: string, stream: MediaStream) => {
+    cleanupMicAudioElement(sender);
+    const audio = document.createElement('audio');
+    audio.srcObject = stream;
+    audio.autoplay = true;
+    audio.setAttribute('playsinline', 'true');
+    audio.muted = false;
+    audio.volume = 1.0;
+    document.body.appendChild(audio);
+    micAudioElementsRef.current[sender] = audio;
+
+    audio.play().catch(() => {
+      const unlockOnce = () => {
+        audio.play().catch(() => {});
+        window.removeEventListener('touchstart', unlockOnce);
+        window.removeEventListener('click', unlockOnce);
+      };
+      window.addEventListener('touchstart', unlockOnce, { once: true });
+      window.addEventListener('click', unlockOnce, { once: true });
+    });
+  };
+
   const triggerAiDjAnnouncement = async (track: QueueItem) => {
     const shoutout = getTrackDedication(track);
 
@@ -304,7 +322,7 @@ function RoomContent() {
           const idVoice = voices.find((v) => v.lang.toLowerCase().includes('id'));
           if (idVoice) utterance.voice = idVoice;
           utterance.lang = 'id-ID';
-          utterance.rate = 1.04;
+          utterance.rate = 1.06;
 
           playerRef.current?.setVolume?.(25);
 
@@ -329,7 +347,6 @@ function RoomContent() {
     }
   };
 
-  // 1. Cek Room & Identitas User
   useEffect(() => {
     if (!code) return;
 
@@ -379,10 +396,10 @@ function RoomContent() {
     return () => {
       guestMicRef.current?.stop();
       Object.values(hostReceiversRef.current).forEach((r) => r.close());
+      Object.keys(micAudioElementsRef.current).forEach(cleanupMicAudioElement);
     };
   }, [code, router]);
 
-  // Deteksi scroll untuk Sticky Mini-Player
   useEffect(() => {
     const handleScroll = () => {
       if (!mainPlayerRef.current) return;
@@ -394,7 +411,6 @@ function RoomContent() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Ekstrak 3 Warna Palet Dominan untuk Liquid Mesh Aurora
   useEffect(() => {
     if (!currentTrack) {
       setAuroraColors(['#10b981', '#06b6d4', '#3b82f6']);
@@ -454,7 +470,6 @@ function RoomContent() {
     };
   }, [currentTrack?.youtube_id]);
 
-  // 2. Ambil Data Antrean & Riwayat Wrapped
   const fetchQueue = async (rId: string) => {
     const { data } = await supabase
       .from('queue_items')
@@ -492,7 +507,6 @@ function RoomContent() {
     }
   };
 
-  // 3. Langganan Realtime
   useEffect(() => {
     if (!roomId || !userName) return;
 
@@ -575,11 +589,13 @@ function RoomContent() {
         djTimerRef.current = setTimeout(() => setDjSubtitle(''), 8500);
       })
       .on('broadcast', { event: 'mic_signal' }, async ({ payload }: { payload: MicSignalPayload }) => {
-        if (hostFlag && payload.target === 'HOST') {
+        if (payload.target === 'HOST') {
           if (payload.type === 'offer' && payload.sdp) {
             hostReceiversRef.current[payload.sender]?.close();
             setActiveSpeaker(payload.sender);
-            playerRef.current?.setVolume?.(35);
+            if (hostFlag) {
+              playerRef.current?.setVolume?.(35);
+            }
 
             const receiver = await createHostMicReceiver(
               payload.sender,
@@ -591,8 +607,11 @@ function RoomContent() {
                   payload: reply,
                 });
               },
-              (_stream, _ctx, analyser) => {
-                if (!fftLinked) {
+              (stream, _ctx, analyser) => {
+                if (stream) {
+                  attachRemoteMicStream(payload.sender, stream);
+                }
+                if (!fftLinked && analyser) {
                   analyserRef.current = analyser;
                 }
               }
@@ -603,9 +622,12 @@ function RoomContent() {
           } else if (payload.type === 'stop') {
             hostReceiversRef.current[payload.sender]?.close();
             delete hostReceiversRef.current[payload.sender];
+            cleanupMicAudioElement(payload.sender);
             if (Object.keys(hostReceiversRef.current).length === 0) {
               setActiveSpeaker(null);
-              playerRef.current?.setVolume?.(100);
+              if (hostFlag) {
+                playerRef.current?.setVolume?.(100);
+              }
             }
           }
         }
@@ -651,7 +673,6 @@ function RoomContent() {
     };
   }, [roomId, userName, code, fftLinked]);
 
-  // 4. Bass-Reactive Visualizer Loop
   useEffect(() => {
     let animId: number;
     let phase = 0;
@@ -703,7 +724,6 @@ function RoomContent() {
     return () => cancelAnimationFrame(animId);
   }, [currentTrack, isPaused, isHost, partyMode]);
 
-  // 5. Air-DJ Webcam Hand Gesture Loop
   useEffect(() => {
     if (!isHost || !gestureEnabled) return;
 
@@ -792,7 +812,6 @@ function RoomContent() {
     };
   }, [isHost, gestureEnabled]);
 
-  // 6. Sinkronisasi Waktu Presisi Tinggi + Auto-Trigger Dual-Deck DJ Crossfade
   useEffect(() => {
     if (!currentTrack) return;
 
@@ -844,7 +863,6 @@ function RoomContent() {
     }
   }, [isHost, currentTrack, isPaused, crossfadeEnabled]);
 
-  // 7. Ambil Lirik Otomatis tiap Lagu Berganti
   useEffect(() => {
     if (!currentTrack) {
       setSyncedLyrics([]);
@@ -883,22 +901,35 @@ function RoomContent() {
     return effectiveTime >= line.time ? idx : acc;
   }, -1);
 
+  // Auto-scroll lirik hanya pada wadah liriknya (tidak menggulung satu halaman penuh)
   useEffect(() => {
-    if (activeLyricRef.current && showLyrics) {
-      activeLyricRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
+    if (showLyrics && lyricContainerRef.current && activeLyricIndex >= 0) {
+      const container = lyricContainerRef.current;
+      const activeEl = container.children[activeLyricIndex] as HTMLElement | undefined;
+      if (activeEl) {
+        const targetTop =
+          activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+        container.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: 'smooth',
+        });
+      }
     }
-    if (tvLyricRef.current && tvMode) {
-      tvLyricRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
+
+    if (tvMode && tvLyricContainerRef.current && activeLyricIndex >= 0) {
+      const tvContainer = tvLyricContainerRef.current;
+      const activeTvEl = tvContainer.children[activeLyricIndex] as HTMLElement | undefined;
+      if (activeTvEl) {
+        const targetTop =
+          activeTvEl.offsetTop - tvContainer.clientHeight / 2 + activeTvEl.clientHeight / 2;
+        tvContainer.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: 'smooth',
+        });
+      }
     }
   }, [activeLyricIndex, showLyrics, tvMode]);
 
-  // 8. AI Radio DJ Otomatis saat Lagu Baru Mulai Diputar di Host
   useEffect(() => {
     if (!isHost || !aiDjEnabled || !currentTrack) return;
     if (lastAnnouncedIdRef.current === currentTrack.id) return;
@@ -912,7 +943,6 @@ function RoomContent() {
     return () => clearTimeout(waitTimer);
   }, [currentTrack?.id, isHost, aiDjEnabled]);
 
-  // Fungsi Dual-Deck DJ Crossfade Transition
   const triggerCrossfadeNext = async () => {
     if (!isHost || isTransitioningRef.current) return;
     isTransitioningRef.current = true;
@@ -967,11 +997,15 @@ function RoomContent() {
     }
   };
 
-  // Toggle Mic Karaoke Wireless (Bisa Dipakai Tamu Maupun Host)
   const handleToggleWirelessMic = async () => {
     if (isMicOn) {
       guestMicRef.current?.stop();
       guestMicRef.current = null;
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'mic_signal',
+        payload: { type: 'stop', sender: userName, target: 'HOST' },
+      });
       setIsMicOn(false);
       return;
     }
@@ -988,11 +1022,10 @@ function RoomContent() {
       setIsMicOn(true);
     } catch (err) {
       console.error('Mic error:', err);
-      alert('Izin mikrofon ditolak atau perangkat tidak mendukung mic.');
+      alert('Izin mikrofon ditolak atau pastikan aplikasi dibuka lewat HTTPS di HP.');
     }
   };
 
-  // Tautkan Audio Tab Browser ke FFT Bass Analyzer
   const handleLinkTabAudioFFT = async () => {
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
@@ -1027,7 +1060,6 @@ function RoomContent() {
     }
   };
 
-  // Fungsi Play / Pause Sinkron
   const handleTogglePlay = () => {
     const nextPaused = !isPaused;
     setIsPaused(nextPaused);
@@ -1047,7 +1079,6 @@ function RoomContent() {
     });
   };
 
-  // Fungsi Maju / Mundurin Lagu (Seek)
   const handleSeekTo = (targetTime: number) => {
     if (!progress.duration) return;
     const clamped = Math.max(0, Math.min(progress.duration - 1, targetTime));
@@ -1065,7 +1096,6 @@ function RoomContent() {
     });
   };
 
-  // Fungsi Kirim Efek Suara Soundboard
   const triggerSoundboard = (sound: SoundEffectType, label: string) => {
     if (isHost) {
       playSoundEffect(sound);
@@ -1080,7 +1110,6 @@ function RoomContent() {
     });
   };
 
-  // Animasi Emoji Melayang
   const spawnReaction = (emoji: string) => {
     const id = Math.random().toString(36).substring(2, 9);
     const left = Math.floor(Math.random() * 75) + 10;
@@ -1099,7 +1128,6 @@ function RoomContent() {
     });
   };
 
-  // Kontrol Pemutaran, Auto-Play & Hapus Antrean
   const playTrack = async (track: QueueItem) => {
     setProgress({ current: 0, duration: 0 });
     setIsPaused(false);
@@ -1180,7 +1208,6 @@ function RoomContent() {
     setQueue((prev) => prev.filter((q) => q.id !== item.id));
   };
 
-  // Cari & Tambah Lagu + Pesan Titip Salam
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
@@ -1260,7 +1287,6 @@ function RoomContent() {
     await fetchQueue(roomId);
   };
 
-  // Sistem Vote
   const handleVote = async (item: QueueItem, direction: 'up' | 'down') => {
     if (votedIds[item.id] === direction) return;
 
@@ -1290,7 +1316,6 @@ function RoomContent() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Kalkulasi Statistik Tongkrongan Wrapped
   const getWrappedStats = () => {
     const allTracks = [...playedHistory, ...(currentTrack ? [currentTrack] : []), ...queue].filter(
       (t) => t.added_by !== 'Auto-DJ 🤖'
@@ -1319,7 +1344,6 @@ function RoomContent() {
     progress.duration > 0 ? Math.min(100, (progress.current / progress.duration) * 100) : 0;
   const activeDedication = getTrackDedication(currentTrack);
 
-  // Class Styling Dinamis Berdasarkan Vibe Skin
   const rootSkinClass =
     vibeSkin === 'winamp'
       ? 'bg-[#191924] text-[#00ff66] font-mono'
@@ -1360,7 +1384,6 @@ function RoomContent() {
         partyMode ? 'bg-indigo-950 text-zinc-100' : rootSkinClass
       }`}
     >
-      {/* Background Layer Sesuai Vibe Skin */}
       {vibeSkin === 'aurora' && (
         <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden opacity-35">
           <motion.div
@@ -1406,7 +1429,6 @@ function RoomContent() {
         />
       )}
 
-      {/* Beat-Sync Flash Pulse */}
       {beatFlash && (
         <div
           style={{ backgroundColor: accentColor }}
@@ -1414,7 +1436,6 @@ function RoomContent() {
         />
       )}
 
-      {/* Party Light Club Strobe & Spotlight Overlay */}
       {partyMode && (
         <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
           <motion.div
@@ -1444,7 +1465,6 @@ function RoomContent() {
         </div>
       )}
 
-      {/* Floating Reactions Overlay */}
       <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
         <AnimatePresence>
           {reactions.map((r) => (
@@ -1463,7 +1483,6 @@ function RoomContent() {
         </AnimatePresence>
       </div>
 
-      {/* Soundboard & Air-DJ Gesture Notification Toast */}
       <AnimatePresence>
         {(soundToast || detectedGesture) && (
           <motion.div
@@ -1487,7 +1506,6 @@ function RoomContent() {
         )}
       </AnimatePresence>
 
-      {/* Webcam Preview Mengambang untuk Air-DJ Gesture Control */}
       {isHost && gestureEnabled && (
         <div className="fixed top-16 right-4 z-50 w-36 rounded-2xl overflow-hidden border-2 border-emerald-400/70 bg-black shadow-2xl">
           <video
@@ -1502,7 +1520,6 @@ function RoomContent() {
         </div>
       )}
 
-      {/* Header */}
       <header
         className={`border-b backdrop-blur sticky top-0 z-30 ${
           vibeSkin === 'winamp'
@@ -1606,7 +1623,6 @@ function RoomContent() {
       </header>
 
       <div className="max-w-3xl mx-auto px-4 pt-5 space-y-6 relative z-10">
-        {/* Daftar Orang Online + Indikator Wireless Mic Aktif */}
         <section
           className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-3 overflow-x-auto ${cardSkinClass}`}
         >
@@ -1642,7 +1658,6 @@ function RoomContent() {
           )}
         </section>
 
-        {/* Dual-Deck DJ Crossfader Indicator */}
         <AnimatePresence>
           {crossfadeRatio !== null && (
             <motion.div
@@ -1682,7 +1697,6 @@ function RoomContent() {
           )}
         </AnimatePresence>
 
-        {/* Banner AI Radio DJ Subtitle */}
         <AnimatePresence>
           {djSubtitle && (
             <motion.div
@@ -1705,7 +1719,6 @@ function RoomContent() {
           )}
         </AnimatePresence>
 
-        {/* Now Playing Section */}
         <section
           ref={mainPlayerRef}
           className={`rounded-2xl p-4 sm:p-5 relative overflow-hidden ${cardSkinClass}`}
@@ -1968,7 +1981,6 @@ function RoomContent() {
                 </div>
               )}
 
-              {/* Kontrol Play/Pause + Maju/Mundur Lagu */}
               <div className="bg-black/40 border border-white/10 rounded-2xl p-3.5 space-y-3">
                 <div className="flex items-center gap-3">
                   <button
@@ -2021,7 +2033,6 @@ function RoomContent() {
                 </div>
               </div>
 
-              {/* Live Karaoke Lyrics Box */}
               {showLyrics && (
                 <div className="bg-black/50 border border-white/10 rounded-2xl p-3.5 space-y-2 relative">
                   {syncedLyrics.length > 0 && (
@@ -2052,7 +2063,8 @@ function RoomContent() {
                   )}
 
                   <div
-                    className="h-48 overflow-y-auto text-center space-y-3 py-12 px-2 scroll-smooth"
+                    ref={lyricContainerRef}
+                    className="h-48 overflow-y-auto text-center space-y-3 py-12 px-2"
                     style={{
                       maskImage:
                         'linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%)',
@@ -2071,7 +2083,6 @@ function RoomContent() {
                         return (
                           <p
                             key={`${line.time}-${index}`}
-                            ref={isActive ? activeLyricRef : null}
                             onClick={() => handleSeekTo(line.time - lyricOffset)}
                             title="Klik untuk lompat ke baris ini"
                             className={`cursor-pointer transition-all duration-200 leading-snug ${
@@ -2099,7 +2110,6 @@ function RoomContent() {
                 </div>
               )}
 
-              {/* Bar Info & Vote */}
               <div className="flex items-center justify-between gap-4">
                 {isHost && showVideo ? (
                   <div className="min-w-0 flex-1">
@@ -2150,7 +2160,6 @@ function RoomContent() {
           )}
         </section>
 
-        {/* Search, Request Lagu & Input Titip Salam */}
         <section className="space-y-2.5">
           <form onSubmit={handleSearch} className="space-y-2">
             <div className="flex gap-2">
@@ -2220,7 +2229,6 @@ function RoomContent() {
           )}
         </section>
 
-        {/* Antrean Lagu (Up Next) */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold opacity-90">
@@ -2318,7 +2326,6 @@ function RoomContent() {
         </section>
       </div>
 
-      {/* Floating Dock Bawah */}
       <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 w-[94vw] max-w-md">
         <AnimatePresence>
           {showMiniPlayer && currentTrack && !tvMode && (
@@ -2378,7 +2385,6 @@ function RoomContent() {
           )}
         </AnimatePresence>
 
-        {/* Bar Soundboard */}
         <div className="bg-zinc-900/90 backdrop-blur border border-zinc-800 px-3 py-1.5 rounded-full shadow-xl flex items-center gap-1.5 overflow-x-auto max-w-full">
           {SOUND_BUTTONS.map((sb) => (
             <button
@@ -2392,7 +2398,6 @@ function RoomContent() {
           ))}
         </div>
 
-        {/* Bar Wireless Karaoke Mic + Emoji Reactions */}
         <div className="bg-zinc-900/95 backdrop-blur border border-zinc-800 px-3 py-1.5 rounded-full shadow-2xl flex items-center gap-2.5">
           <button
             onClick={handleToggleWirelessMic}
@@ -2430,7 +2435,6 @@ function RoomContent() {
         </div>
       </div>
 
-      {/* Mode TV / Fullscreen Stage View */}
       <AnimatePresence>
         {tvMode && currentTrack && (
           <motion.div
@@ -2550,7 +2554,8 @@ function RoomContent() {
               </div>
 
               <div
-                className="lg:col-span-7 h-[42vh] sm:h-[55vh] overflow-y-auto text-center lg:text-left space-y-5 py-20 px-4 scroll-smooth"
+                ref={tvLyricContainerRef}
+                className="lg:col-span-7 h-[42vh] sm:h-[55vh] overflow-y-auto text-center lg:text-left space-y-5 py-20 px-4"
                 style={{
                   maskImage:
                     'linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%)',
@@ -2564,7 +2569,6 @@ function RoomContent() {
                     return (
                       <p
                         key={`tv-${line.time}-${index}`}
-                        ref={isActive ? tvLyricRef : null}
                         onClick={() => handleSeekTo(line.time - lyricOffset)}
                         className={`cursor-pointer transition-all duration-300 leading-tight ${
                           isActive
@@ -2637,7 +2641,6 @@ function RoomContent() {
         )}
       </AnimatePresence>
 
-      {/* Modal QR Code */}
       {showQr && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-3xl p-6 max-w-xs w-full text-center space-y-4 relative">
@@ -2664,7 +2667,6 @@ function RoomContent() {
         </div>
       )}
 
-      {/* Modal Tongkrongan Wrapped */}
       {showWrapped && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-zinc-900 border border-zinc-800 text-zinc-100 rounded-3xl p-6 max-w-md w-full space-y-5 relative max-h-[85vh] flex flex-col">
