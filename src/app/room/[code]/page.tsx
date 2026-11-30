@@ -3,6 +3,8 @@
 import { useEffect, useState, useRef, Suspense } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import RoomConnectionBadge from '@/components/RoomConnectionBadge';
+import CopyTrackInfoButton from '@/components/CopyTrackInfoButton';
+import LeaveRoomButton from '@/components/LeaveRoomButton';
 import { supabase } from '@/lib/supabase';
 import { playSoundEffect, SoundEffectType } from '@/lib/soundboard';
 import {
@@ -1774,29 +1776,19 @@ function RoomContent() {
       >
         <div className="max-w-3xl mx-auto px-4 py-3.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div
-              style={{ borderColor: accentColor, color: accentColor }}
-              className="px-3 py-1 rounded-lg bg-black/40 border font-mono font-bold tracking-widest text-sm transition-colors duration-700"
-            >
-              {code}
-            </div>
-            <span className="text-xs opacity-75 hidden sm:inline">
-              <strong>{userName}</strong>
-            </span>
+          <div
+            style={{ borderColor: accentColor, color: accentColor }}
+            className="px-3 py-1 rounded-lg bg-black/40 border font-mono font-bold tracking-widest text-sm transition-colors duration-700"
+          >
+            {code}
           </div>
+          <RoomConnectionBadge channel={channelRef.current} accentColor={accentColor} />
+          <span className="text-xs opacity-75 hidden sm:inline">
+            <strong>{userName}</strong>
+          </span>
+        </div>
 
-          <div className="flex items-center gap-2.5">
-  <div
-    style={{ borderColor: accentColor, color: accentColor }}
-    className="px-3 py-1 rounded-lg bg-black/40 border font-mono font-bold tracking-widest text-sm transition-colors duration-700"
-  >
-    {code}
-  </div>
-  <RoomConnectionBadge channel={channelRef.current} accentColor={accentColor} />
-  <span className="text-xs opacity-75 hidden sm:inline">
-    <strong>{userName}</strong>
-  </span>
-</div>
+          
 
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -1874,6 +1866,20 @@ function RoomContent() {
               <QrCode className="w-3.5 h-3.5" />
               QR
             </button>
+            <LeaveRoomButton
+            onBeforeLeave={async () => {
+              if (isMicOn) {
+                guestMicRef.current?.stop();
+                guestMicRef.current = null;
+                channelRef.current?.send({
+                  type: 'broadcast',
+                  event: 'mic_signal',
+                  payload: { type: 'stop', sender: userName, target: 'HOST' },
+                });
+              }
+              await channelRef.current?.untrack?.().catch(() => {});
+            }}
+          />
           </div>
         </div>
       </header>
@@ -1999,6 +2005,13 @@ function RoomContent() {
 
             <div className="flex flex-wrap items-center gap-1.5">
               {currentTrack && (
+              <>
+                <CopyTrackInfoButton
+                  trackTitle={currentTrack.title}
+                  addedBy={currentTrack.added_by}
+                  roomCode={code}
+                  accentColor={accentColor}
+                />
                 <button
                   onClick={() => setShowLyrics((p) => !p)}
                   className={`px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 transition ${
@@ -2010,7 +2023,8 @@ function RoomContent() {
                   <Mic2 className="w-3 h-3" style={{ color: accentColor }} />
                   Lirik
                 </button>
-              )}
+              </>
+            )}
 
               {isHost && (
                 <>
