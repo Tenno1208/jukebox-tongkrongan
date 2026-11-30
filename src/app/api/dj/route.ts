@@ -1,7 +1,5 @@
 import { NextResponse } from 'next/server';
 
-export const dynamic = 'force-dynamic';
-
 const GEMINI_MODELS = [
   'gemini-3.8-flash',
   'gemini-2.5-flash-lite',
