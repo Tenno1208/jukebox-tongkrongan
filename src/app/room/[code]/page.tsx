@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, Suspense } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import RoomConnectionBadge from '@/components/RoomConnectionBadge';
 import { supabase } from '@/lib/supabase';
 import { playSoundEffect, SoundEffectType } from '@/lib/soundboard';
 import {
@@ -30,6 +31,8 @@ import {
   X,
   Copy,
   Check,
+  Clock,
+  ListMusic,
   Users,
   Crown,
   Trash2,
@@ -116,6 +119,13 @@ const FALLBACK_PALETTES: [string, string, string][] = [
   ['#06b6d4', '#3b82f6', '#8b5cf6'],
 ];
 
+
+// Tekstur grain halus untuk layar TV (nuansa analog, bukan gradasi flat)
+const TV_GRAIN_URL =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E\")";
+
+const getInitial = (name: string) => (name || '?').trim().charAt(0).toUpperCase() || '?';
+
 const GESTURE_LABELS: Record<Exclude<AirGesture, null>, string> = {
   PALM: '✋ Play / Pause',
   PEACE: '✌️ Skip Lagu',
@@ -165,6 +175,11 @@ function RoomContent() {
 
   const [tvMode, setTvMode] = useState<boolean>(false);
   const [showMiniPlayer, setShowMiniPlayer] = useState<boolean>(false);
+
+  // TV Mode: kontrol imersif yang sembunyi otomatis, jam ruangan, fullscreen
+  const [tvControlsVisible, setTvControlsVisible] = useState<boolean>(true);
+  const [tvClock, setTvClock] = useState<string>('');
+  const [isTvFullscreen, setIsTvFullscreen] = useState<boolean>(false);
 
   const [dedicationInput, setDedicationInput] = useState<string>('');
   const [dedicationMap, setDedicationMap] = useState<Record<string, string>>({});
@@ -217,6 +232,11 @@ function RoomContent() {
   const playedHistoryRef = useRef<QueueItem[]>([]);
   const volumeRef = useRef<number>(100);
   const isMutedRef = useRef<boolean>(false);
+  const tvIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tvProgressSecondsRef = useRef<number>(0);
+  const tvIsPausedRef = useRef<boolean>(false);
+  const tvSeekHandlerRef = useRef<(time: number) => void>(() => {});
+  const tvPlayHandlerRef = useRef<() => void>(() => {});
 
   const displayedQueue = [...queue].sort((a, b) => {
     const idxA = manualOrderIds.indexOf(a.id);
@@ -1161,6 +1181,118 @@ function RoomContent() {
     });
   };
 
+
+  // ── TV Mode: layar panggung imersif ──
+  useEffect(() => {
+    tvProgressSecondsRef.current = progress.current;
+  }, [progress]);
+
+  useEffect(() => {
+    tvIsPausedRef.current = isPaused;
+  }, [isPaused]);
+
+  useEffect(() => {
+    tvSeekHandlerRef.current = handleSeekTo;
+    tvPlayHandlerRef.current = handleTogglePlay;
+  });
+
+  // Kontrol TV otomatis sembunyi saat tidak ada aktivitas (mode imersif)
+  const wakeTvControls = () => {
+    setTvControlsVisible(true);
+    if (tvIdleTimerRef.current) clearTimeout(tvIdleTimerRef.current);
+    tvIdleTimerRef.current = setTimeout(() => {
+      if (!tvIsPausedRef.current) {
+        setTvControlsVisible(false);
+      }
+    }, 4500);
+  };
+
+  const exitTvMode = () => {
+    setTvMode(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      const exitPromise = document.exitFullscreen?.();
+      exitPromise?.catch(() => {});
+    }
+  };
+
+  const toggleTvFullscreen = () => {
+    try {
+      if (document.fullscreenElement) {
+        const exitPromise = document.exitFullscreen?.();
+        exitPromise?.catch(() => {});
+      } else {
+        const requestPromise = document.documentElement.requestFullscreen?.();
+        requestPromise?.catch(() => {});
+      }
+    } catch {
+      // Browser tidak mendukung Fullscreen API
+    }
+  };
+
+  // Tap / klik area kosong memunculkan lagi kontrol yang tersembunyi
+  const handleTvSurfaceTap = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, a, [data-tv-interactive]')) return;
+    wakeTvControls();
+  };
+
+  useEffect(() => {
+    if (!tvMode) {
+      if (tvIdleTimerRef.current) clearTimeout(tvIdleTimerRef.current);
+      setTvControlsVisible(true);
+      return;
+    }
+    if (tvIsPausedRef.current || isPaused) {
+      if (tvIdleTimerRef.current) clearTimeout(tvIdleTimerRef.current);
+      setTvControlsVisible(true);
+    } else {
+      wakeTvControls();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tvMode, isPaused]);
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsTvFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  // Jam ruangan di pojok layar TV
+  useEffect(() => {
+    if (!tvMode) return;
+    const tick = () =>
+      setTvClock(
+        new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      );
+    tick();
+    const clockInterval = setInterval(tick, 15000);
+    return () => clearInterval(clockInterval);
+  }, [tvMode]);
+
+  // Shortcut keyboard: Spasi play/pause, ←/→ geser 10 detik, F fullscreen, Esc keluar
+  useEffect(() => {
+    if (!tvMode) return;
+    const onTvKeyDown = (e: KeyboardEvent) => {
+      if (e.key === ' ') {
+        e.preventDefault();
+        tvPlayHandlerRef.current();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        tvSeekHandlerRef.current(tvProgressSecondsRef.current - 10);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        tvSeekHandlerRef.current(tvProgressSecondsRef.current + 10);
+      } else if (e.key === 'Escape') {
+        exitTvMode();
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleTvFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onTvKeyDown);
+    return () => window.removeEventListener('keydown', onTvKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tvMode]);
+
   const triggerSoundboard = (sound: SoundEffectType, label: string) => {
     if (isHost) {
       playSoundEffect(sound);
@@ -1445,6 +1577,12 @@ function RoomContent() {
     progress.duration > 0 ? Math.min(100, (progress.current / progress.duration) * 100) : 0;
   const activeDedication = getTrackDedication(currentTrack);
 
+  // Intensitas bass (0-1) untuk glow panggung yang mengikuti musik
+  const bassGlow = Math.min(
+    1,
+    (spectrumBars[0] + spectrumBars[1] + spectrumBars[2]) / 300
+  );
+
   const rootSkinClass =
     vibeSkin === 'winamp'
       ? 'bg-[#191924] text-[#00ff66] font-mono'
@@ -1646,6 +1784,19 @@ function RoomContent() {
               <strong>{userName}</strong>
             </span>
           </div>
+
+          <div className="flex items-center gap-2.5">
+  <div
+    style={{ borderColor: accentColor, color: accentColor }}
+    className="px-3 py-1 rounded-lg bg-black/40 border font-mono font-bold tracking-widest text-sm transition-colors duration-700"
+  >
+    {code}
+  </div>
+  <RoomConnectionBadge channel={channelRef.current} accentColor={accentColor} />
+  <span className="text-xs opacity-75 hidden sm:inline">
+    <strong>{userName}</strong>
+  </span>
+</div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -2608,160 +2759,364 @@ function RoomContent() {
       <AnimatePresence>
         {tvMode && currentTrack && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
+            initial={{ opacity: 0, scale: 1.02 }}
+            animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-zinc-950 text-zinc-100 flex flex-col justify-between p-6 sm:p-10 overflow-hidden"
+            transition={{ duration: 0.4, ease: 'easeOut' }}
+            onMouseMove={wakeTvControls}
+            onClick={handleTvSurfaceTap}
+            className={`fixed inset-0 z-50 bg-black text-zinc-100 flex flex-col overflow-hidden select-none ${
+              tvControlsVisible || isPaused ? '' : 'cursor-none'
+            }`}
           >
-            <div className="pointer-events-none absolute inset-0 overflow-hidden opacity-45">
-              <motion.div
-                animate={{
-                  x: isPaused ? 0 : ['-15%', '20%', '-5%', '-15%'],
-                  y: isPaused ? 0 : ['-10%', '18%', '10%', '-10%'],
-                  scale: isPaused ? 1 : [1, 1.3, 0.95, 1],
-                }}
-                transition={{ duration: 16, repeat: Infinity, ease: 'easeInOut' }}
-                style={{ backgroundColor: auroraColors[0] }}
-                className="absolute -top-24 -left-24 w-[32rem] h-[32rem] rounded-full blur-[130px]"
+            {/* Latar: ambilight dari cover + vignette + grain film */}
+            <div className="absolute inset-0 pointer-events-none">
+              <img
+                src={getPosterUrl(currentTrack.youtube_id)}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover opacity-25 blur-[90px] scale-[1.6] saturate-[1.35] transition-opacity duration-700"
               />
-              <motion.div
-                animate={{
-                  x: isPaused ? 0 : ['15%', '-20%', '10%', '15%'],
-                  y: isPaused ? 0 : ['15%', '-12%', '18%', '15%'],
-                  scale: isPaused ? 1 : [1.15, 0.9, 1.25, 1.15],
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(120% 90% at 50% 0%, transparent 38%, rgba(0,0,0,0.55) 76%, rgba(0,0,0,0.92) 100%)',
                 }}
-                transition={{ duration: 20, repeat: Infinity, ease: 'easeInOut' }}
-                style={{ backgroundColor: auroraColors[1] }}
-                className="absolute bottom-0 right-0 w-[34rem] h-[34rem] rounded-full blur-[140px]"
               />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, transparent 16%, transparent 60%, rgba(0,0,0,0.85) 100%)',
+                }}
+              />
+              <div
+                className="absolute inset-0 opacity-[0.05] mix-blend-overlay"
+                style={{ backgroundImage: TV_GRAIN_URL }}
+              />
+              {beatFlash && (
+                <div
+                  className="absolute inset-0 transition-opacity duration-150"
+                  style={{ boxShadow: `inset 0 0 140px ${accentColor}2e` }}
+                />
+              )}
             </div>
 
-            <div className="relative z-10 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <span
-                  style={{ borderColor: accentColor, color: accentColor }}
-                  className="px-3 py-1 rounded-xl bg-black/50 border font-mono font-bold tracking-widest text-sm"
-                >
-                  ROOM {code}
+            {/* ── Bar atas ── */}
+            <header
+              className={`relative z-20 flex items-center justify-between gap-4 px-6 sm:px-10 pt-5 pb-4 border-b border-white/10 transition-all duration-500 ${
+                tvControlsVisible || isPaused
+                  ? 'opacity-100 translate-y-0'
+                  : 'opacity-0 -translate-y-3 pointer-events-none'
+              }`}
+            >
+              <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                <div className="flex items-center gap-2.5 rounded-full border border-white/15 bg-black/40 backdrop-blur px-3.5 py-1.5 shrink-0">
+                  <span className="relative flex h-2 w-2">
+                    {!isPaused && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
+                    )}
+                    <span
+                      className={`relative inline-flex h-2 w-2 rounded-full ${
+                        isPaused ? 'bg-zinc-500' : 'bg-rose-500'
+                      }`}
+                    />
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-zinc-100">
+                    {isPaused ? 'Jeda' : 'On Air'}
+                  </span>
+                </div>
+                <span className="font-mono font-bold tracking-[0.3em] text-sm text-zinc-300 shrink-0">
+                  {code}
                 </span>
-                <span className="text-xs text-zinc-400 hidden sm:inline">
+                <span className="hidden sm:inline text-[10px] uppercase tracking-[0.25em] text-zinc-500">
                   {members.length} orang terhubung
                 </span>
               </div>
 
-              <button
-                onClick={() => setTvMode(false)}
-                className="px-3.5 py-2 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium flex items-center gap-1.5 transition"
-              >
-                <Minimize2 className="w-4 h-4" />
-                Keluar TV Mode
-              </button>
-            </div>
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                <span className="hidden md:flex items-center gap-2 font-mono text-sm text-zinc-400 tabular-nums tracking-[0.2em]">
+                  <Clock className="w-3.5 h-3.5 text-zinc-500" />
+                  {tvClock || '--:--'}
+                </span>
 
-            <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center my-auto py-4 max-w-6xl mx-auto w-full">
-              <div className="lg:col-span-5 flex flex-col items-center text-center space-y-4">
+                <div className="hidden md:flex items-center -space-x-2 pr-1">
+                  {members.slice(0, 4).map((member, index) => (
+                    <span
+                      key={`${member.name}-${index}`}
+                      title={member.name}
+                      style={member.isHost ? { borderColor: `${accentColor}aa` } : undefined}
+                      className="w-8 h-8 rounded-full bg-zinc-800/90 border-2 border-zinc-950 text-[11px] font-bold flex items-center justify-center text-zinc-200"
+                    >
+                      {getInitial(member.name)}
+                    </span>
+                  ))}
+                  {members.length > 4 && (
+                    <span className="w-8 h-8 rounded-full bg-zinc-900 border-2 border-zinc-950 text-[10px] font-mono flex items-center justify-center text-zinc-400">
+                      +{members.length - 4}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  onClick={toggleTvFullscreen}
+                  title={isTvFullscreen ? 'Keluar layar penuh' : 'Layar penuh (F)'}
+                  className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 transition"
+                >
+                  {isTvFullscreen ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+
+                <button
+                  onClick={exitTvMode}
+                  className="pl-3 pr-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-200 flex items-center gap-2 transition"
+                >
+                  <X className="w-4 h-4" />
+                  <span className="hidden sm:inline">Keluar</span>
+                </button>
+              </div>
+            </header>
+
+            {/* ── Panggung utama ── */}
+            <div className="relative z-10 flex-1 min-h-0 w-full max-w-[1440px] mx-auto px-6 sm:px-10 grid grid-cols-1 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-4 lg:gap-16 items-center py-4 sm:py-6 overflow-hidden">
+              {/* Kiri: piringan vinyl + metadata */}
+              <div className="flex flex-col items-center lg:items-start text-center lg:text-left gap-3 sm:gap-5 min-w-0">
                 <motion.div
                   animate={{ rotate: isPaused ? 0 : 360 }}
-                  transition={{ duration: 14, repeat: Infinity, ease: 'linear' }}
-                  className="relative w-48 h-48 sm:w-60 sm:h-60 rounded-full bg-zinc-900 border-8 border-zinc-800 shadow-[0_0_60px_rgba(0,0,0,0.8)] flex items-center justify-center overflow-hidden"
+                  transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
+                  style={{
+                    boxShadow: `0 0 ${Math.round(26 + bassGlow * 90)}px ${
+                      bassGlow > 0.5 ? `${accentColor}55` : `${accentColor}26`
+                    }, 0 32px 90px rgba(0,0,0,0.7)`,
+                  }}
+                  className="relative w-32 h-32 sm:w-60 sm:h-60 xl:w-72 xl:h-72 rounded-full shrink-0"
                 >
-                  <div className="absolute inset-3 rounded-full border border-zinc-700/40" />
-                  <div className="absolute inset-7 rounded-full border border-zinc-700/40" />
-                  <div className="absolute inset-11 rounded-full border border-zinc-700/40" />
-
-                  <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-full overflow-hidden border-4 border-zinc-950 relative">
+                  <div
+                    className="absolute inset-0 rounded-full"
+                    style={{
+                      background:
+                        'conic-gradient(from 0deg, #101010, #1e1e1e 30deg, #0c0c0c 60deg, #1a1a1a 100deg, #0e0e0e 150deg, #1c1c1c 210deg, #0d0d0d 260deg, #1b1b1b 320deg, #101010 360deg)',
+                    }}
+                  />
+                  <div
+                    className="absolute inset-0 rounded-full"
+                    style={{
+                      background:
+                        'repeating-radial-gradient(circle at center, rgba(255,255,255,0.055) 0px, rgba(255,255,255,0.055) 1px, transparent 1px, transparent 5px)',
+                    }}
+                  />
+                  <div
+                    className="absolute inset-0 rounded-full"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgba(255,255,255,0.14) 0%, transparent 38%, transparent 60%, rgba(255,255,255,0.07) 100%)',
+                    }}
+                  />
+                  <div className="absolute inset-[8%] rounded-full border border-white/5" />
+                  <div
+                    className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[42%] aspect-square rounded-full overflow-hidden border-2 shadow-inner"
+                    style={{ borderColor: `${accentColor}b3` }}
+                  >
                     <img
                       src={getPosterUrl(currentTrack.youtube_id)}
                       alt={currentTrack.title}
-                      className="w-full h-full object-cover scale-125"
+                      className="w-full h-full object-cover scale-110"
                     />
-                    <div className="w-5 h-5 rounded-full bg-zinc-950 border-2 border-zinc-700 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
                   </div>
+                  <div
+                    className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full border border-amber-100/70"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 35% 30%, #f7ecd2, #8a6d3b 70%, #453518)',
+                    }}
+                  />
                 </motion.div>
 
-                <div className="space-y-1.5 max-w-sm">
-                  <h2 className="text-xl sm:text-2xl font-extrabold line-clamp-2">
+                <div className="space-y-2.5 sm:space-y-3 max-w-lg">
+                  <div className="flex items-center gap-3 justify-center lg:justify-start">
+                    <span className="h-px w-9" style={{ backgroundColor: accentColor }} />
+                    <span
+                      style={{ color: accentColor }}
+                      className="text-[11px] font-bold uppercase tracking-[0.35em]"
+                    >
+                      {isPaused ? 'Dijeda' : 'Sedang Diputar'}
+                    </span>
+                  </div>
+
+                  <h2 className="text-lg sm:text-3xl xl:text-5xl font-black tracking-tight leading-[1.08] text-white line-clamp-3">
                     {currentTrack.title}
                   </h2>
-                  <p className="text-xs sm:text-sm text-zinc-400">
-                    Request dari <span className="text-white font-semibold">{currentTrack.added_by}</span>
+
+                  <p className="text-xs sm:text-sm text-zinc-400 tracking-wide">
+                    Request dari{' '}
+                    <span className="text-zinc-100 font-semibold">{currentTrack.added_by}</span>
                   </p>
 
                   {activeDedication && (
                     <div
-                      style={{ borderColor: `${accentColor}66` }}
-                      className="mt-2 rounded-xl bg-black/50 backdrop-blur border px-3.5 py-2 text-xs text-zinc-100 italic"
+                      className="border-l-2 pl-4 py-0.5 text-left"
+                      style={{ borderColor: `${accentColor}80` }}
                     >
-                      💌 “{activeDedication}”
+                      <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-zinc-500 mb-1">
+                        Titip Salam
+                      </p>
+                      <p className="font-serif italic text-sm sm:text-lg text-zinc-200 leading-snug">
+                        “{activeDedication}”
+                      </p>
                     </div>
                   )}
 
-                  <div className="flex items-end justify-center gap-1.5 h-9 pt-2">
+                  <div className="hidden sm:flex items-end justify-center lg:justify-start gap-[3px] h-9 pt-1">
                     {spectrumBars.map((height, idx) => (
                       <div
                         key={`tv-bar-${idx}`}
                         style={{
-                          height: `${height}%`,
+                          height: `${Math.max(8, height)}%`,
                           backgroundColor: accentColor,
+                          opacity: 0.3 + (idx / spectrumBars.length) * 0.7,
                         }}
-                        className="w-2 rounded-full transition-all duration-75"
+                        className="w-[3px] rounded-full transition-[height] duration-75"
                       />
                     ))}
                   </div>
                 </div>
-
-                <div className="hidden sm:flex items-center gap-3 bg-black/50 backdrop-blur border border-zinc-800 p-2.5 rounded-2xl">
-                  <div className="bg-white p-1.5 rounded-xl">
-                    <QRCodeSVG value={roomUrl} size={50} />
-                  </div>
-                  <div className="text-left pr-2">
-                    <p className="text-[11px] text-zinc-400">Scan buat ikutan request</p>
-                    <p className="text-sm font-mono font-bold" style={{ color: accentColor }}>
-                      {code}
-                    </p>
-                  </div>
-                </div>
               </div>
 
+              {/* Kanan: lirik karaoke sinematik */}
               <div
                 ref={tvLyricContainerRef}
-                className="lg:col-span-7 h-[42vh] sm:h-[55vh] overflow-y-auto text-center lg:text-left space-y-5 py-20 px-4"
+                className="relative min-w-0 min-h-0 h-[30vh] sm:h-[46vh] lg:h-full text-center lg:text-left space-y-4 sm:space-y-7 py-12 sm:py-20 lg:py-[16vh] px-1 lg:pl-2"
                 style={{
                   maskImage:
-                    'linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%)',
+                    'linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%)',
                   WebkitMaskImage:
-                    'linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%)',
+                    'linear-gradient(to bottom, transparent 0%, black 16%, black 84%, transparent 100%)',
                 }}
               >
-                {syncedLyrics.length > 0 ? (
+                {loadingLyrics ? (
+                  <div className="h-full flex flex-col items-center justify-center text-zinc-500 gap-3">
+                    <ListMusic className="w-9 h-9 opacity-30" strokeWidth={1.5} />
+                    <p className="text-sm tracking-wide animate-pulse">Mencari lirik sinkron...</p>
+                  </div>
+                ) : syncedLyrics.length > 0 ? (
                   syncedLyrics.map((line, index) => {
                     const isActive = index === activeLyricIndex;
                     return (
                       <p
                         key={`tv-${line.time}-${index}`}
                         onClick={() => handleSeekTo(line.time - lyricOffset)}
-                        className={`cursor-pointer transition-all duration-300 leading-tight ${
+                        className={`cursor-pointer transition-all duration-300 leading-[1.15] tracking-tight ${
                           isActive
-                            ? 'text-white font-black text-2xl sm:text-4xl scale-[1.02]'
-                            : 'text-zinc-500/70 font-semibold text-base sm:text-xl hover:text-zinc-300'
+                            ? 'text-white font-black text-2xl sm:text-5xl xl:text-[3.4rem] scale-[1.01]'
+                            : index < activeLyricIndex
+                            ? 'text-zinc-600 font-semibold text-lg sm:text-2xl hover:text-zinc-400'
+                            : 'text-zinc-400/90 font-semibold text-lg sm:text-2xl hover:text-zinc-200'
                         }`}
+                        style={isActive ? { textShadow: `0 0 36px ${accentColor}45` } : undefined}
                       >
                         {line.text}
                       </p>
                     );
                   })
                 ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-zinc-500 space-y-2">
-                    <Music className="w-10 h-10 opacity-40" />
-                    <p className="text-sm">Menikmati alunan musik...</p>
+                  <div className="h-full flex flex-col items-center justify-center text-zinc-500 gap-4">
+                    <ListMusic className="w-10 h-10 opacity-30" strokeWidth={1.5} />
+                    <p className="text-sm tracking-wide">
+                      Lirik belum tersedia — nikmati alunan musiknya.
+                    </p>
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="relative z-10 max-w-2xl mx-auto w-full space-y-2">
+            {/* ── Lower-third: pengumuman AI DJ ── */}
+            <AnimatePresence>
+              {djSubtitle && (
+                <motion.div
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 14 }}
+                  className="relative z-20 self-center w-[min(92vw,46rem)] mb-2"
+                >
+                  <div className="flex items-start gap-3 rounded-xl bg-black/70 backdrop-blur-md border border-white/10 px-4 py-3">
+                    <Radio
+                      className="w-4 h-4 mt-0.5 shrink-0 animate-pulse"
+                      style={{ color: accentColor }}
+                    />
+                    <p className="text-xs sm:text-sm leading-relaxed text-zinc-200">
+                      <span
+                        style={{ color: accentColor }}
+                        className="font-bold mr-1.5 uppercase tracking-wider"
+                      >
+                        AI DJ
+                      </span>
+                      {djSubtitle}
+                    </p>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* ── Dock bawah ── */}
+            <footer
+              className={`relative z-20 w-full max-w-[1440px] mx-auto px-6 sm:px-10 pb-3 sm:pb-5 pt-1 space-y-3 transition-all duration-500 ${
+                tvControlsVisible || isPaused
+                  ? 'opacity-100 translate-y-0'
+                  : 'opacity-0 translate-y-6 pointer-events-none'
+              }`}
+            >
+              {/* Rail Up Next */}
+              {displayedQueue.length > 0 ? (
+                <div className="hidden md:flex items-center gap-5 overflow-x-auto pb-1">
+                  <div className="flex items-center gap-2.5 shrink-0 text-zinc-500">
+                    <ListMusic className="w-3.5 h-3.5" />
+                    <span className="text-[10px] font-bold uppercase tracking-[0.3em]">
+                      Up Next
+                    </span>
+                    <span className="h-px w-6 bg-white/15" />
+                  </div>
+                  {displayedQueue.slice(0, 3).map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2.5 shrink-0 max-w-[230px] group"
+                    >
+                      <span className="text-[10px] font-mono text-zinc-600 shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <img
+                        src={getPosterUrl(item.youtube_id)}
+                        alt=""
+                        className="w-9 h-9 rounded-md object-cover border border-white/10 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-300 truncate group-hover:text-white transition">
+                          {item.title}
+                        </p>
+                        <p className="text-[10px] text-zinc-500 truncate">{item.added_by}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="hidden md:flex items-center gap-3 text-zinc-600">
+                  <ListMusic className="w-3.5 h-3.5" />
+                  <span className="text-[10px] font-bold uppercase tracking-[0.3em]">
+                    Up Next
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    Antrean kosong — minta teman scan QR buat nambah lagu
+                  </span>
+                </div>
+              )}
+
+              {/* Progress bar */}
               <div className="flex items-center gap-4">
-                <span className="text-xs font-mono text-zinc-400">
+                <span className="text-[11px] font-mono text-zinc-400 tabular-nums w-12 shrink-0">
                   {formatTime(progress.current)}
                 </span>
                 <input
@@ -2771,45 +3126,118 @@ function RoomContent() {
                   step={0.5}
                   value={progress.current}
                   onChange={(e) => handleSeekTo(Number(e.target.value))}
-                  style={{ accentColor }}
-                  className="flex-1 h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer"
+                  style={{
+                    background: `linear-gradient(to right, ${accentColor} ${progressPercent}%, rgba(255,255,255,0.14) ${progressPercent}%)`,
+                    accentColor,
+                  }}
+                  className="flex-1 h-1 rounded-full appearance-none cursor-pointer outline-none"
                 />
-                <span className="text-xs font-mono text-zinc-400">
-                  {formatTime(progress.duration)}
+                <span className="text-[11px] font-mono text-zinc-400 tabular-nums w-12 text-right shrink-0">
+                  {progress.duration > 0
+                    ? `-${formatTime(Math.max(0, progress.duration - progress.current))}`
+                    : '00:00'}
                 </span>
               </div>
 
-              <div className="flex items-center justify-center gap-4 pt-1">
-                <button
-                  onClick={() => handleSeekTo(progress.current - 10)}
-                  className="p-2.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={handleTogglePlay}
-                  style={{ backgroundColor: accentColor }}
-                  className="p-3.5 rounded-full text-zinc-950 hover:scale-105 transition shadow-xl"
-                >
-                  {isPaused ? (
-                    <Play className="w-5 h-5 fill-current" />
-                  ) : (
-                    <Pause className="w-5 h-5 fill-current" />
+              {/* Kontrol utama */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  {activeSpeaker && (
+                    <span className="hidden sm:flex items-center gap-2 rounded-full border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 animate-pulse shrink-0">
+                      <Mic className="w-3.5 h-3.5 text-rose-400" />
+                      <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-rose-200">
+                        {activeSpeaker} pegang mic
+                      </span>
+                    </span>
                   )}
-                </button>
-                {isHost && (
+
+                  {isHost && (
+                    <div className="hidden sm:flex items-center gap-2.5 bg-black/40 border border-white/10 rounded-full pl-2.5 pr-3.5 py-1.5 shrink-0">
+                      <button
+                        onClick={handleToggleMute}
+                        title={isMuted ? 'Bunyikan musik' : 'Bisukan musik'}
+                        className="transition"
+                      >
+                        {isMuted || volume === 0 ? (
+                          <VolumeX className="w-4 h-4 text-rose-400" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 text-zinc-300" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={isMuted ? 0 : volume}
+                        onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                        style={{ accentColor }}
+                        className="w-20 h-1 rounded-full appearance-none cursor-pointer bg-white/15"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3 sm:gap-4 shrink-0">
                   <button
-                    onClick={triggerCrossfadeNext}
-                    className="p-2.5 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 transition"
+                    onClick={() => handleSeekTo(progress.current - 10)}
+                    title="Mundur 10 detik (←)"
+                    className="p-3 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition"
                   >
-                    <SkipForward className="w-4 h-4" />
+                    <RotateCcw className="w-5 h-5" />
                   </button>
-                )}
+                  <button
+                    onClick={handleTogglePlay}
+                    title={isPaused ? 'Putar (Spasi)' : 'Jeda (Spasi)'}
+                    style={{
+                      backgroundColor: accentColor,
+                      boxShadow: `0 0 ${Math.round(18 + bassGlow * 40)}px ${accentColor}4d`,
+                    }}
+                    className="p-4 rounded-full text-zinc-950 hover:scale-105 active:scale-95 transition shadow-xl"
+                  >
+                    {isPaused ? (
+                      <Play className="w-6 h-6 fill-current" />
+                    ) : (
+                      <Pause className="w-6 h-6 fill-current" />
+                    )}
+                  </button>
+                  {isHost && (
+                    <button
+                      onClick={triggerCrossfadeNext}
+                      title="Skip ke lagu berikutnya"
+                      className="p-3 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition"
+                    >
+                      <SkipForward className="w-5 h-5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="hidden lg:flex items-center gap-3 flex-1 justify-end min-w-0">
+                  <div className="text-right">
+                    <p className="text-[9px] font-bold uppercase tracking-[0.3em] text-zinc-500">
+                      Scan untuk request
+                    </p>
+                    <p
+                      style={{ color: accentColor }}
+                      className="text-sm font-mono font-bold tracking-[0.3em]"
+                    >
+                      {code}
+                    </p>
+                  </div>
+                  <div className="bg-white rounded-lg p-1.5 shadow-lg">
+                    <QRCodeSVG value={roomUrl} size={44} />
+                  </div>
+                </div>
               </div>
-            </div>
+
+              <p className="hidden lg:block text-center text-[10px] uppercase tracking-[0.25em] text-zinc-600">
+                Spasi: play/pause • ←/→: geser 10 detik • F: layar penuh • Esc: keluar
+              </p>
+            </footer>
           </motion.div>
         )}
       </AnimatePresence>
+
 
       {showQr && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">

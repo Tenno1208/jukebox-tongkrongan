@@ -7,9 +7,9 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    title = body.title || title;
-    addedBy = body.addedBy || addedBy;
-    dedication = body.dedication || '';
+    title = (body.title || title).toString().trim();
+    addedBy = (body.addedBy || addedBy).toString().trim();
+    dedication = (body.dedication || '').toString().trim();
 
     const isSadVibe =
       /galau|sedih|hujan|sakit|kecewa|mantan|sendiri|pergi|luka|nangis|merana|kenangan|tanpa kamu|bukan dia/i.test(
@@ -22,9 +22,13 @@ export async function POST(req: Request) {
       ? `Eh, ${addedBy} mulai galau nih nyetel ${title}. Tongkrongan bukan tempat curhat mantan ya bro!`
       : `Lagu ${title} dari ${addedBy}. Semoga aja kali ini gak bikin satu meja ngantuk.`;
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
-      return NextResponse.json({ script: fallbackScript });
+      return NextResponse.json({
+        script: fallbackScript,
+        source: 'fallback',
+        reason: 'missing_api_key',
+      });
     }
 
     const dedicationPrompt = dedication
@@ -41,7 +45,9 @@ Aturan gaya bicara:
 - Langsung tulis kalimat siarannya saja tanpa tanda kutip, tanpa label, dan tanpa emoji.`;
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -52,15 +58,42 @@ Aturan gaya bicara:
     );
 
     const data = await res.json();
-    const script =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || fallbackScript;
 
-    return NextResponse.json({ script });
+    if (!res.ok || data?.error) {
+      console.error('Gemini API response error:', data?.error || res.status);
+      return NextResponse.json({
+        script: fallbackScript,
+        source: 'fallback',
+        reason: data?.error?.message || `http_${res.status}`,
+      });
+    }
+
+    const rawText =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+
+    if (!rawText) {
+      return NextResponse.json({
+        script: fallbackScript,
+        source: 'fallback',
+        reason: 'empty_gemini_text',
+      });
+    }
+
+    // Bersihkan tanda kutip pembungkus kalau model tetap menambahkannya
+    const cleanScript = rawText.replace(/^["“']+|["”']+$/g, '').trim();
+
+    return NextResponse.json({
+      script: cleanScript || fallbackScript,
+      source: 'gemini',
+    });
   } catch (error) {
     console.error('AI DJ API error:', error);
     const fallbackScript = dedication
       ? `Lagu ${title} dari ${addedBy}, titip salamnya: ${dedication}. Kuat-kuat ya mentalnya!`
       : `Selanjutnya ${title} dari ${addedBy}. Silakan dinikmati sebelum di-vote turun!`;
-    return NextResponse.json({ script: fallbackScript }, { status: 200 });
+    return NextResponse.json(
+      { script: fallbackScript, source: 'fallback', reason: 'request_exception' },
+      { status: 200 }
+    );
   }
 }
