@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Cormorant_Garamond, Instrument_Sans } from 'next/font/google';
 import { supabase } from '@/lib/supabase';
-import { ScanLine, X } from 'lucide-react';
+import { ScanLine, X, RotateCcw } from 'lucide-react';
 
 const display = Cormorant_Garamond({
   subsets: ['latin'],
@@ -16,11 +16,31 @@ const sans = Instrument_Sans({ subsets: ['latin'] });
 /* Palet: aubergine-black #120d10 · panel #1a1317 · ivory #ece4d6
    brass #c2a36b · muted #8d8178 · wine #6b2234 */
 
-function Record({ className = '' }: { className?: string }) {
-  const grooves = Array.from({ length: 22 }, (_, i) => 118 + i * 5.2);
+function Record({
+  className = '',
+  boosted = false,
+}: {
+  className?: string;
+  boosted?: boolean;
+}) {
+  const grooves = Array.from({ length: 24 }, (_, i) => 116 + i * 5.0);
   return (
     <svg viewBox="0 0 460 460" aria-hidden="true" className={className}>
-      <circle cx="230" cy="230" r="226" fill="#0b0809" stroke="#c2a36b" strokeOpacity="0.35" />
+      <defs>
+        <radialGradient id="vinylSheen" cx="35%" cy="30%" r="65%">
+          <stop offset="0%" stopColor="#c2a36b" stopOpacity={boosted ? '0.22' : '0.11'} />
+          <stop offset="55%" stopColor="#0b0809" stopOpacity="0.02" />
+          <stop offset="100%" stopColor="#070506" stopOpacity="0.45" />
+        </radialGradient>
+      </defs>
+      <circle
+        cx="230"
+        cy="230"
+        r="226"
+        fill="#0b0809"
+        stroke="#c2a36b"
+        strokeOpacity={boosted ? '0.6' : '0.35'}
+      />
       {grooves.map((r, i) => (
         <circle
           key={r}
@@ -29,12 +49,13 @@ function Record({ className = '' }: { className?: string }) {
           r={r}
           fill="none"
           stroke="#c2a36b"
-          strokeOpacity={i % 5 === 0 ? 0.22 : 0.09}
+          strokeOpacity={i % 5 === 0 ? (boosted ? 0.34 : 0.22) : 0.09}
         />
       ))}
+      <circle cx="230" cy="230" r="225" fill="url(#vinylSheen)" />
       <circle cx="230" cy="230" r="92" fill="#6b2234" />
-      <circle cx="230" cy="230" r="92" fill="none" stroke="#c2a36b" strokeOpacity="0.5" />
-      <circle cx="230" cy="230" r="78" fill="none" stroke="#c2a36b" strokeOpacity="0.2" />
+      <circle cx="230" cy="230" r="92" fill="none" stroke="#c2a36b" strokeOpacity="0.55" />
+      <circle cx="230" cy="230" r="78" fill="none" stroke="#c2a36b" strokeOpacity="0.25" />
       <circle cx="230" cy="230" r="7" fill="#120d10" />
     </svg>
   );
@@ -48,6 +69,11 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // State animasi pembuka dramatis
+  const [introActive, setIntroActive] = useState(true);
+  const [introCurtainOpen, setIntroCurtainOpen] = useState(false);
+  const [heroReady, setHeroReady] = useState(false);
+
   // State Scanner QR Kamera
   const [scanningQr, setScanningQr] = useState(false);
   const [qrStatus, setQrStatus] = useState('');
@@ -59,6 +85,41 @@ export default function HomePage() {
     const savedName = localStorage.getItem('jukebox_user');
     if (savedName) setUserName(savedName);
   }, []);
+
+  // Koreografi animasi pembuka
+  useEffect(() => {
+    if (!introActive) {
+      setHeroReady(true);
+      return;
+    }
+
+    setIntroCurtainOpen(false);
+    setHeroReady(false);
+
+    const tCurtain = setTimeout(() => {
+      setIntroCurtainOpen(true);
+      setHeroReady(true);
+    }, 950);
+
+    const tHide = setTimeout(() => {
+      setIntroActive(false);
+    }, 1850);
+
+    return () => {
+      clearTimeout(tCurtain);
+      clearTimeout(tHide);
+    };
+  }, [introActive]);
+
+  const replayIntro = () => {
+    setIntroActive(true);
+  };
+
+  const skipIntroNow = () => {
+    setIntroCurtainOpen(true);
+    setHeroReady(true);
+    setTimeout(() => setIntroActive(false), 320);
+  };
 
   const extractCodeFromInput = (raw: string) => {
     const trimmed = raw.trim();
@@ -228,40 +289,179 @@ export default function HomePage() {
     <main
       className={`${sans.className} relative min-h-screen overflow-hidden bg-[#120d10] text-[#ece4d6] flex flex-col px-6 py-7 sm:px-10 sm:py-9`}
     >
-      {/* Satu elemen yang diingat: piringan hitam */}
-      <Record className="pointer-events-none absolute -right-40 top-1/2 h-[46rem] w-[46rem] -translate-y-1/2 opacity-60 motion-safe:animate-[spin_90s_linear_infinite] lg:-right-24" />
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_left,rgba(18,13,16,0)_0%,#120d10_85%)]" />
+      <style jsx>{`
+        @keyframes spotlightSweep {
+          0% {
+            transform: translateX(-65%) rotate(-12deg);
+            opacity: 0.25;
+          }
+          50% {
+            opacity: 0.75;
+          }
+          100% {
+            transform: translateX(65%) rotate(-12deg);
+            opacity: 0.3;
+          }
+        }
+        @keyframes brassLineExpand {
+          0% {
+            transform: scaleX(0);
+            opacity: 0.2;
+          }
+          100% {
+            transform: scaleX(1);
+            opacity: 1;
+          }
+        }
+        @keyframes panelReveal {
+          0% {
+            opacity: 0;
+            transform: translateY(18px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+        .spotlight-beam {
+          animation: spotlightSweep 4.8s ease-in-out infinite alternate;
+        }
+        .brass-rule-anim {
+          transform-origin: center;
+          animation: brassLineExpand 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .mode-switch-anim {
+          animation: panelReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+      `}</style>
+
+      {/* ── TIRAI PEMBUKA DRAMATIS ── */}
+      {introActive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden pointer-events-auto"
+        >
+          {/* Tirai atas */}
+          <div
+            className={`relative h-1/2 w-full bg-[#0d080b] border-b border-[#c2a36b]/35 transition-transform duration-700 ease-[cubic-bezier(0.77,0,0.175,1)] ${
+              introCurtainOpen ? '-translate-y-full' : 'translate-y-0'
+            }`}
+          />
+
+          {/* Tirai bawah */}
+          <div
+            className={`relative h-1/2 w-full bg-[#0d080b] border-t border-[#c2a36b]/35 transition-transform duration-700 ease-[cubic-bezier(0.77,0,0.175,1)] ${
+              introCurtainOpen ? 'translate-y-full' : 'translate-y-0'
+            }`}
+          />
+
+          {/* Emblem tengah tirai */}
+          <div
+            className={`fixed inset-0 flex flex-col items-center justify-center px-6 text-center transition-all duration-500 ${
+              introCurtainOpen ? 'opacity-0 scale-110 pointer-events-none' : 'opacity-100 scale-100'
+            }`}
+          >
+            <span className="text-[11px] uppercase tracking-[0.38em] text-[#c2a36b]">
+              The Lounge Edition
+            </span>
+            <h2
+              className={`${display.className} mt-3 text-4xl sm:text-6xl italic font-medium tracking-tight text-[#ece4d6]`}
+            >
+              Jukebox Tongkrongan
+            </h2>
+            <div className="brass-rule-anim mt-5 h-px w-44 bg-gradient-to-r from-transparent via-[#c2a36b] to-transparent" />
+            <button
+              type="button"
+              onClick={skipIntroNow}
+              className="mt-7 text-xs tracking-widest uppercase text-[#8d8178] hover:text-[#ece4d6] transition-colors"
+            >
+              Lewati tirai →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Cahaya spotlight latar & piringan hitam */}
+      <div
+        aria-hidden="true"
+        className="spotlight-beam pointer-events-none fixed -inset-y-24 -left-1/4 w-[150%] bg-[radial-gradient(ellipse_at_center,rgba(194,163,107,0.12)_0%,rgba(107,34,52,0.08)_40%,transparent_72%)] blur-2xl"
+      />
+      <Record
+        boosted={loading || Boolean(errorMsg)}
+        className={`pointer-events-none absolute -right-40 top-1/2 h-[46rem] w-[46rem] -translate-y-1/2 transition-all duration-700 lg:-right-24 ${
+          loading
+            ? 'opacity-85 scale-105 motion-safe:animate-[spin_14s_linear_infinite]'
+            : 'opacity-60 scale-100 motion-safe:animate-[spin_75s_linear_infinite]'
+        }`}
+      />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_left,rgba(18,13,16,0.15)_0%,#120d10_86%)]" />
 
       {/* Header */}
-      <header className="relative mx-auto flex w-full max-w-6xl items-baseline justify-between">
+      <header
+        className={`relative mx-auto flex w-full max-w-6xl items-baseline justify-between transition-all duration-700 ${
+          heroReady ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
+        }`}
+      >
         <span className={`${display.className} text-2xl italic tracking-wide text-[#ece4d6]`}>
           Jukebox Tongkrongan
         </span>
-        <span className="hidden text-xs text-[#8d8178] sm:inline">
-          Musik bersama, tanpa akun
-        </span>
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={replayIntro}
+            className={`inline-flex items-center gap-1.5 text-xs text-[#c2a36b]/85 hover:text-[#ece4d6] transition-colors ${focusRing}`}
+            title="Putar ulang animasi tirai"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            Ulang intro
+          </button>
+          <span className="hidden text-xs text-[#8d8178] sm:inline">
+            Musik bersama, tanpa akun
+          </span>
+        </div>
       </header>
 
       {/* Konten */}
       <div className="relative mx-auto my-auto grid w-full max-w-6xl grid-cols-1 items-center gap-14 py-14 lg:grid-cols-12 lg:gap-10">
         <section className="lg:col-span-7">
-          <h1
-            className={`${display.className} text-[2.75rem] font-medium leading-[1.04] tracking-tight sm:text-6xl lg:text-[4.5rem]`}
+          <div
+            className={`transition-all duration-700 delay-100 ${
+              heroReady ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+            }`}
           >
-            Satu ruangan,
-            <br />
-            satu antrean lagu.
-          </h1>
+            <h1
+              className={`${display.className} text-[2.75rem] font-medium leading-[1.04] tracking-tight sm:text-6xl lg:text-[4.5rem]`}
+            >
+              Satu ruangan,
+              <br />
+              <span className="italic text-[#dec38d]">satu antrean lagu.</span>
+            </h1>
+          </div>
 
-          <p className="mt-7 max-w-md text-[15px] leading-7 text-[#a89d90]">
+          <p
+            className={`mt-7 max-w-md text-[15px] leading-7 text-[#a89d90] transition-all duration-700 delay-200 ${
+              heroReady ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+            }`}
+          >
             Satu perangkat memutar audio ke speaker utama. Siapa pun di meja
             bisa mengirim lagu, memberi vote, dan ikut bernyanyi.
           </p>
 
-          <dl className="mt-12 max-w-lg divide-y divide-[#c2a36b]/15 border-y border-[#c2a36b]/15">
+          <dl
+            className={`mt-12 max-w-lg divide-y divide-[#c2a36b]/15 border-y border-[#c2a36b]/15 transition-all duration-700 delay-300 ${
+              heroReady ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+            }`}
+          >
             {features.map(([term, desc]) => (
-              <div key={term} className="grid grid-cols-[8.5rem_1fr] gap-5 py-4 text-sm">
-                <dt className={`${display.className} text-lg italic text-[#c2a36b]`}>{term}</dt>
+              <div
+                key={term}
+                className="group grid grid-cols-[8.5rem_1fr] gap-5 py-4 text-sm transition-colors hover:bg-[#c2a36b]/[0.03]"
+              >
+                <dt
+                  className={`${display.className} text-lg italic text-[#c2a36b] transition-transform duration-300 group-hover:translate-x-1`}
+                >
+                  {term}
+                </dt>
                 <dd className="leading-6 text-[#a89d90]">{desc}</dd>
               </div>
             ))}
@@ -269,8 +469,18 @@ export default function HomePage() {
         </section>
 
         {/* Panel masuk */}
-        <section className="lg:col-span-5">
-          <div className="border border-[#c2a36b]/25 bg-[#1a1317]/90 p-7 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md sm:p-9">
+        <section
+          className={`lg:col-span-5 transition-all duration-800 delay-200 ${
+            heroReady ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'
+          }`}
+        >
+          <div className="relative border border-[#c2a36b]/25 bg-[#1a1317]/90 p-7 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)] backdrop-blur-md sm:p-9">
+            {/* Garis kilau tipis atas panel */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#c2a36b]/70 to-transparent"
+            />
+
             <div role="tablist" className="flex gap-7 border-b border-[#c2a36b]/15">
               {(
                 [
@@ -287,7 +497,7 @@ export default function HomePage() {
                     setMode(key);
                     setErrorMsg('');
                   }}
-                  className={`${display.className} -mb-px border-b pb-3 text-xl transition-colors ${focusRing} ${
+                  className={`${display.className} -mb-px border-b pb-3 text-xl transition-all ${focusRing} ${
                     mode === key
                       ? 'border-[#c2a36b] text-[#ece4d6]'
                       : 'border-transparent text-[#8d8178] hover:text-[#ece4d6]'
@@ -301,15 +511,16 @@ export default function HomePage() {
             {errorMsg && (
               <p
                 role="alert"
-                className="mt-6 border-l-2 border-[#b4475f] bg-[#6b2234]/25 px-4 py-3 text-sm text-[#f0c9d1]"
+                className="mode-switch-anim mt-6 border-l-2 border-[#b4475f] bg-[#6b2234]/25 px-4 py-3 text-sm text-[#f0c9d1]"
               >
                 {errorMsg}
               </p>
             )}
 
             <form
+              key={mode}
               onSubmit={mode === 'join' ? handleJoinRoom : handleCreateRoom}
-              className="mt-8 space-y-8"
+              className="mode-switch-anim mt-8 space-y-8"
             >
               <div>
                 <label htmlFor="nickname" className="block text-sm text-[#8d8178]">
@@ -363,7 +574,7 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full rounded-[2px] bg-[#c2a36b] px-5 py-3.5 text-[15px] font-semibold text-[#120d10] transition-colors hover:bg-[#d3b87f] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ece4d6]`}
+                className={`w-full rounded-[2px] bg-[#c2a36b] px-5 py-3.5 text-[15px] font-semibold text-[#120d10] transition-all duration-200 hover:bg-[#d3b87f] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ece4d6]`}
               >
                 {loading
                   ? 'Memproses...'
@@ -377,7 +588,11 @@ export default function HomePage() {
       </div>
 
       {/* Footer */}
-      <footer className="relative mx-auto flex w-full max-w-6xl items-center justify-between border-t border-[#c2a36b]/15 pt-4 text-xs text-[#8d8178]">
+      <footer
+        className={`relative mx-auto flex w-full max-w-6xl items-center justify-between border-t border-[#c2a36b]/15 pt-4 text-xs text-[#8d8178] transition-all duration-700 delay-300 ${
+          heroReady ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
         <span>Tanpa akun atau login</span>
         <span>Bisa dipasang sebagai aplikasi (PWA)</span>
       </footer>
@@ -390,7 +605,7 @@ export default function HomePage() {
           aria-label="Pindai QR room"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b0809]/90 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-sm border border-[#c2a36b]/30 bg-[#1a1317]">
+          <div className="mode-switch-anim w-full max-w-sm border border-[#c2a36b]/30 bg-[#1a1317]">
             <div className="flex items-center justify-between border-b border-[#c2a36b]/15 px-5 py-3.5">
               <span className={`${display.className} text-xl italic text-[#ece4d6]`}>
                 Pindai QR room
